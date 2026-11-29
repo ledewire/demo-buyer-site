@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Ship the current issue branch: refuse an unreviewed HEAD or a stale base, run
-# the checks CI runs, push, verify the push landed, and open a draft PR that
-# closes the issue. Adapted from ledewire/api's bin/ship.
+# the checks CI runs, push, verify the push landed, and open a draft PR for the
+# issue. Adapted from ledewire/api's bin/ship.
 #
 #   bin/ship --body-file <path>  ship the branch; <path> is the PR body written
-#                                with the /pr skill (Closes #<n> is prepended)
+#                                with the /pr skill (Refs #<n> is prepended, or
+#                                Closes #<n> for a PR against main)
 #   bin/ship --reviewed          record that /mattpocock-skills:code-review and
 #                                /security-review both ran against the current HEAD
 #
 # The issue number comes from the branch name (`gh issue develop` makes
-# `<number>-<slug>`). The base is `main` unless
-# `git config branch.<branch>.shipBase <base>` says otherwise.
+# `<number>-<slug>`). The base is `staging` unless
+# `git config branch.<branch>.shipBase <base>` says otherwise. GitHub only acts on
+# `Closes #N` in a PR into the default branch (main), so a PR into anything else
+# says `Refs #N`: label-merged-issue.yml labels the issue `merged/staging` on
+# merge, and close-merged-issues.yml closes it when the release reaches main.
 #
 # The review stamp catches forgetting, not dishonesty: `--reviewed` can be run
 # without reviewing. SHIP_SKIP_REVIEW=1 ships without one.
@@ -56,7 +60,7 @@ case "$issue" in
 an issue: file one, then create the branch with 'bin/worktree issue <n>'." ;;
 esac
 
-base="$(git config "branch.$branch.shipBase" || echo main)"
+base="$(git config "branch.$branch.shipBase" || echo staging)"
 reviews_dir="$(git rev-parse --absolute-git-dir)/ship-reviews"
 head_sha="$(git rev-parse HEAD)"
 
@@ -148,9 +152,16 @@ if [ -n "$pr_url" ]; then
   echo "PR already open — not creating a duplicate."
   [ -z "$body_file" ] || echo "Its body was left alone; update it with: gh pr edit $branch --body-file <path>"
 else
-  pr_body="Closes #$issue
+  if [ "$base" = "main" ]; then
+    pr_head="Closes #$issue"
+  else
+    pr_head="Refs #$issue
 
-$(grep -Eiv "^(closes|fixes|resolves) #$issue\$" "$body_file" || true)"
+#$issue closes when the release reaches \`main\`: merging this labels it \`merged/staging\`."
+  fi
+  pr_body="$pr_head
+
+$(grep -Eiv "^(closes|fixes|resolves|refs) #$issue\$" "$body_file" || true)"
   pr_url="$(gh pr create --base "$base" --head "$branch" --draft --fill --body "$pr_body")"
 fi
 

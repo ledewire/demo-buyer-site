@@ -87,18 +87,18 @@ describe('bin/ship', () => {
     expect(r.out).toContain('uncommitted changes')
   })
 
-  it('refuses a branch that is behind origin/main', () => {
+  it('refuses a branch that is behind origin/staging, naming origin/staging', () => {
     onIssueBranch()
     reviewed()
-    sb.git(['checkout', '--quiet', 'main'])
+    sb.git(['checkout', '--quiet', 'staging'])
     sb.commit('feat: someone else landed')
-    sb.git(['push', '--quiet', 'origin', 'main'])
+    sb.git(['push', '--quiet', 'origin', 'staging'])
     sb.git(['checkout', '--quiet', BRANCH])
 
     const r = sb.run('ship', ['--body-file', sb.body])
 
     expect(r.status).not.toBe(0)
-    expect(r.out).toContain('1 commit(s) behind origin/main')
+    expect(r.out).toContain('1 commit(s) behind origin/staging')
     expect(sb.originSha(BRANCH)).toBe('')
   })
 
@@ -138,7 +138,7 @@ describe('bin/ship', () => {
     expect(prCreates()).toEqual([])
   })
 
-  it('runs every CI check, pushes HEAD, and opens a draft PR that closes the issue above the body', () => {
+  it('runs every CI check, pushes HEAD, and opens a draft PR against staging that refs the issue', () => {
     onIssueBranch()
     reviewed()
 
@@ -148,14 +148,42 @@ describe('bin/ship', () => {
     expect(npmRuns()).toEqual(CHECKS)
     expect(sb.originSha(BRANCH)).toBe(sb.git(['rev-parse', 'HEAD']))
     expect(prCreates()).toHaveLength(1)
-    expect(prCreates()[0]).toContain('--base main')
+    expect(prCreates()[0]).toContain('--base staging')
     expect(prCreates()[0]).toContain('--draft')
-    expect(sb.read('pr_body')).toBe('Closes #8\n\n## Summary\n\nThe change.')
+    expect(sb.read('pr_body')).toMatch(/^Refs #8\n/)
+    expect(sb.read('pr_body')).not.toMatch(/closes #8/i)
+    expect(sb.read('pr_body')).toContain('merged/staging')
+    expect(sb.read('pr_body')).toMatch(/\n\n## Summary\n\nThe change\.$/)
     expect(r.out).toContain('https://github.com/acme/demo/pull/1')
+  })
+
+  it('opens a PR against main that closes the issue when the branch ships to main', () => {
+    onIssueBranch()
+    sb.git(['config', `branch.${BRANCH}.shipBase`, 'main'])
+    reviewed()
+
+    const r = sb.run('ship', ['--body-file', sb.body])
+
+    expect(r.status, r.out).toBe(0)
+    expect(prCreates()[0]).toContain('--base main')
+    expect(sb.read('pr_body')).toBe('Closes #8\n\n## Summary\n\nThe change.')
+  })
+
+  it('drops a Closes #N the body already has from a staging PR', () => {
+    onIssueBranch()
+    reviewed()
+    writeFileSync(sb.body, 'Closes #8\n## Summary\n')
+
+    expect(sb.run('ship', ['--body-file', sb.body]).status).toBe(0)
+
+    expect(sb.read('pr_body')).toMatch(/^Refs #8\n/)
+    expect(sb.read('pr_body')).not.toMatch(/closes #8/i)
+    expect(sb.read('pr_body')).toMatch(/\n\n## Summary$/)
   })
 
   it('does not repeat Closes #N when the body already has it', () => {
     onIssueBranch()
+    sb.git(['config', `branch.${BRANCH}.shipBase`, 'main'])
     reviewed()
     writeFileSync(sb.body, 'Closes #8\n## Summary\n')
 
@@ -166,6 +194,7 @@ describe('bin/ship', () => {
 
   it('still opens the PR when the body is nothing but Closes #N', () => {
     onIssueBranch()
+    sb.git(['config', `branch.${BRANCH}.shipBase`, 'main'])
     reviewed()
     writeFileSync(sb.body, 'Closes #8\n')
 

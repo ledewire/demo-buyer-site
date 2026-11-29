@@ -32,6 +32,13 @@ case "$1 $2" in
     printf '%s' "$(flag --body "$@")" > "$S/pr_body"
     echo OPEN > "$S/pr_state"
     echo https://github.com/acme/demo/pull/1 ;;
+  "pr edit")
+    printf '%s' "$(flag --body "$@")" > "$S/pr_body" ;;
+  "api "*)
+    case "$2" in
+      */check-runs) get check_runs ;;
+      *) echo "gh stub: unhandled api: $*" >&2; exit 1 ;;
+    esac ;;
   "issue view")
     case "$(flag --json "$@")" in
       state) get issue_state ;;
@@ -66,6 +73,8 @@ export type StubAnswer =
   | 'issue_body'
   | 'linked_branch'
   | 'pr_state'
+  /** what `gh api …/check-runs --jq …` prints: a `name<TAB>status<TAB>conclusion` line per run */
+  | 'check_runs'
   /** a 1-based `gh pr list` call number that fails, as a network blip would */
   | 'pr_list_fail_on'
   /** npm scripts that fail, one per line */
@@ -137,7 +146,7 @@ export function sandbox(): Sandbox {
   git(['add', '.'])
   git(['commit', '--quiet', '-m', 'initial'])
   git(['remote', 'add', 'origin', origin])
-  git(['push', '--quiet', 'origin', 'main'])
+  git(['push', '--quiet', 'origin', 'main', 'main:refs/heads/staging'])
 
   const sb: Sandbox = {
     repo,

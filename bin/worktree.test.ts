@@ -26,13 +26,31 @@ function createWorktree() {
 }
 
 describe('bin/worktree issue', () => {
-  it('links a branch to the issue and adds a worktree for it from origin/main', () => {
+  it('links a branch to the issue and adds a worktree for it from origin/staging', () => {
+    // staging ahead of main, so branching from the wrong one shows.
+    sb.git(['checkout', '--quiet', 'staging'])
+    sb.commit('feat: on staging only')
+    sb.git(['push', '--quiet', 'origin', 'staging'])
+    sb.git(['checkout', '--quiet', 'main'])
+
     const r = createWorktree()
 
-    expect(developCalls()).toEqual(['gh issue develop 8 --base main'])
+    expect(developCalls()).toEqual(['gh issue develop 8 --base staging'])
     expect(sb.git(['branch', '--show-current'], worktreeDir)).toBe('8-the-issue')
-    expect(sb.git(['rev-parse', 'HEAD'], worktreeDir)).toBe(sb.originSha('main'))
+    expect(sb.git(['rev-parse', 'HEAD'], worktreeDir)).toBe(sb.originSha('staging'))
+    expect(sb.originSha('staging')).not.toBe(sb.originSha('main'))
+    expect(sb.git(['config', 'branch.8-the-issue.shipBase'], worktreeDir)).toBe('staging')
     expect(r.out).toContain(`EnterWorktree path=${worktreeDir}`)
+  })
+
+  it('branches from main when the issue says **Base branch:** main', () => {
+    sb.stub('issue_body', '**Base branch:** `main`\n\nA hotfix.\n')
+
+    createWorktree()
+
+    expect(developCalls()).toEqual(['gh issue develop 8 --base main'])
+    expect(sb.git(['rev-parse', 'HEAD'], worktreeDir)).toBe(sb.originSha('main'))
+    expect(sb.git(['config', 'branch.8-the-issue.shipBase'], worktreeDir)).toBe('main')
   })
 
   it('copies the local-only files that exist, and runs npm ci in the worktree', () => {
