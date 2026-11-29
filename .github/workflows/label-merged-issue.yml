@@ -1,0 +1,63 @@
+name: Label merged issue
+
+# Issue PRs merge into `staging`, where GitHub ignores `Closes #N` (it only acts on
+# merges into the default branch, `main`). So a merge labels the issue instead:
+# `merged/staging` means "on staging, awaiting release", and
+# close-merged-issues.yml closes it when the release reaches `main`.
+# Adapted from ledewire/api's workflow of the same name, minus its feature-branch
+# roll-up: this repo has no feature branches.
+
+on:
+  pull_request:
+    types: [closed]
+
+jobs:
+  label:
+    # Every merge except the release PR (`staging` -> `main`): its head has no issue
+    # number, and close-merged-issues.yml handles what it ships. An issue branch
+    # merged straight into `main` is labelled too, so the next push to `main`
+    # closes it.
+    if: |
+      github.event.pull_request.merged == true &&
+      !(github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.head.ref == 'staging')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Label the issue this merge shipped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          # Through env, never interpolated into the script: a branch name is
+          # attacker-chosen text.
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -uo pipefail
+
+          # `|| true` is load-bearing: Actions runs `run:` under `bash -e`, so a
+          # branch with no leading number would abort here instead of skipping.
+          ISSUE=$(printf '%s\n' "$BRANCH" | grep -oE '^[0-9]+' || true)
+          if [ -z "$ISSUE" ]; then
+            echo "Branch '$BRANCH' carries no issue number — nothing to do."
+            exit 0
+          fi
+
+          # Issues and PRs share one numbering sequence, and a number may be closed
+          # or absent. Test for an open issue positively: a 404 prints nothing,
+          # which a test for the absence of `pull_request` would read as an issue.
+          kind=$(gh api "repos/$GH_REPO/issues/$ISSUE" \
+                   --jq 'if .pull_request then "pr" else .state end' 2>/dev/null || true)
+          if [ "$kind" != "open" ]; then
+            echo "#$ISSUE is not an open issue (closed, a pull request, or absent) — skipping."
+            exit 0
+          fi
+
+          if gh issue edit "$ISSUE" --add-label "merged/staging" --remove-label "ready-for-agent" >/dev/null; then
+            echo "Branch '$BRANCH' merged into '$BASE': #$ISSUE -> merged/staging"
+          else
+            echo "::warning::Issue #$ISSUE was not labelled merged/staging — do it by hand"
+          fi
