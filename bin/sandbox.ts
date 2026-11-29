@@ -90,7 +90,7 @@ export type Sandbox = {
   git: (args: string[], cwd?: string) => string
   /** run bin/<script> from the primary checkout unless cwd says otherwise */
   run: (
-    script: 'ship' | 'worktree',
+    script: 'ship' | 'worktree' | 'release',
     args?: string[],
     opts?: { cwd?: string; env?: Record<string, string> },
   ) => Run
@@ -138,7 +138,7 @@ export function sandbox(): Sandbox {
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', origin], { env })
   execFileSync('git', ['init', '--quiet', '--initial-branch=main', repo], { env })
   mkdirSync(path.join(repo, 'bin'))
-  for (const script of ['ship', 'worktree']) {
+  for (const script of ['ship', 'worktree', 'release']) {
     copyFileSync(path.join(BIN, script), path.join(repo, 'bin', script))
   }
   writeFileSync(path.join(repo, '.nvmrc'), `${process.versions.node.split('.')[0]}\n`)

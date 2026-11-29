@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Release staging to production: open (or refresh) the `staging` → `main` PR
+# that a human merges, and sync `staging` back to `main` once they have.
+#
+#   bin/release   one of, depending on where origin/main and origin/staging are:
+#
+#   - main has moved past staging (a release was merged): fast-forward staging
+#     to main. If staging is not an ancestor of main (the release was squashed
+#     or rebased), stop and name the staging-only commits; nothing is forced.
+#   - staging has commits main lacks: once the staging tip's CI checks have all
+#     passed, open the release PR, or update the open one, listing each issue
+#     branch merged into staging since main.
+#   - neither: nothing to release.
+#
+# It never merges the release PR — a human does, with a merge commit, which
+# deploys production. The body has no `Closes #N`: close-merged-issues.yml closes
+# the `merged/staging` issues when the merge lands on main.
+set -euo pipefail
+
+die() { echo "bin/release: $*" >&2; exit 1; }
+step() { echo "== $1 =="; }
+
+case "${1:-}" in
+  "") ;;
+  -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "unrecognized argument: $1 (try --help)" ;;
+esac
+
+cd "$(dirname "$0")/.."
+
+repo_slug="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+if [ -n "${GH_TOKEN:-}" ]; then
+  push_remote="https://x-access-token:${GH_TOKEN}@github.com/${repo_slug}.git"
+else
+  push_remote="origin"
+fi
+
+step "Fetching main and staging"
+git fetch --quiet origin main staging
+main="$(git rev-parse origin/main)"
+staging="$(git rev-parse origin/staging)"
+
+# --- Sync back after a release -------------------------------------------------
+if [ -n "$(git rev-list -n 1 "$staging..$main")" ]; then
+  if git merge-base --is-ancestor "$staging" "$main"; then
+    step "Fast-forwarding staging to main ($(git rev-parse --short "$main"))"
+    # A plain push: the remote rejects it unless it really is a fast-forward.
+    git push "$push_remote" "$main:refs/heads/staging" 2>&1 | sed "s/${GH_TOKEN:-__no_token__}/***/g"
+    echo "staging is level with main; nothing left to release."
+    exit 0
+  fi
+  {
+    echo "bin/release: main has commits staging lacks, and staging is not an ancestor of main,"
+    echo "so staging cannot be fast-forwarded. These commits are on staging only:"
+    echo
+    git log --format='  %h %s' "$main..$staging"
+    echo
+    echo "If the release was squashed or rebased, they are already on main under other SHAs:"
+    echo "reset staging to main by hand once you have checked. If they are new work merged"
+    echo "after the release, merge origin/main into staging, then re-run. Merge release PRs"
+    echo "with a merge commit to avoid this."
+  } >&2
+  exit 1
+fi
+
+# --- Open or refresh the release PR -------------------------------------------
+ahead="$(git rev-list --count "$main..$staging")"
+[ "$ahead" -gt 0 ] || die "staging has no commits beyond main — nothing to release."
+
+short="$(git rev-parse --short "$staging")"
+step "Checking CI on the staging tip ($short)"
+runs="$(gh api "repos/$repo_slug/commits/$staging/check-runs" --paginate \
+  --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')"
+[ -n "$runs" ] || die "no CI checks have reported on staging's tip ($short) yet. Wait for CI, then re-run."
+bad="$(printf '%s\n' "$runs" | awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "skipped" && $3 != "neutral")')"
+if [ -n "$bad" ]; then
+  {
+    echo "bin/release: not every check on staging's tip ($short) has passed:"
+    printf '%s\n' "$bad" | awk -F'\t' '{ printf "  %s: %s%s\n", $1, $2, ($3 == "" ? "" : " (" $3 ")") }'
+    echo "Wait for them, or fix staging, then re-run."
+  } >&2
+  exit 1
+fi
+
+# Issue branches come from `gh issue develop`, so they are named `<n>-<slug>`, and
+# GitHub's merge commit headline names the source branch.
+branches="$(git log --merges --format=%s "$main..$staging" \
+  | sed -nE 's#^Merge pull request \#[0-9]+ from [^/ ]+/([0-9]+-[^ ]+)$#\1#p' \
+  | sort -t- -k1,1n -u)"
+if [ -n "$branches" ]; then
+  issues="$(printf '%s\n' "$branches" | sed -E 's/^([0-9]+)-.*$/- #\1 `&`/')"
+else
+  issues="_No issue branches were merged into staging since main._"
+fi
+
+body="Releases \`staging\` to \`main\` ($ahead commit(s)). Merging this deploys production.
+
+**Merge with a merge commit**, not squash or rebase, so \`bin/release\` can then fast-forward \`staging\` to \`main\`.
+
+## Issues in this release
+
+$issues
+
+Each is labelled \`merged/staging\`; once this merges, \`close-merged-issues.yml\` closes every one not labelled \`criteria-unmet\`."
+
+pr_url="$(gh pr list --base main --head staging --state open --json url --jq '.[0].url')"
+if [ -n "$pr_url" ]; then
+  step "Updating the open release PR"
+  gh pr edit "$pr_url" --body "$body" >/dev/null
+else
+  step "Opening the release PR"
+  pr_url="$(gh pr create --base main --head staging --title "release: staging → main" --body "$body")"
+fi
+
+echo
+echo "$pr_url"
+echo "A human merges it (with a merge commit); then re-run bin/release to sync staging."
