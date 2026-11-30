@@ -4,12 +4,15 @@
 #
 #   bin/release   one of, depending on where origin/main and origin/staging are:
 #
-#   - main has moved past staging (a release was merged): fast-forward staging
-#     to main. If staging is not an ancestor of main (the release was squashed
-#     or rebased), stop and name the staging-only commits; nothing is forced.
+#   - main has moved past staging (a release was merged) and staging is its
+#     ancestor: fast-forward staging to main.
 #   - staging has commits main lacks: once the staging tip's CI checks have all
 #     passed, open the release PR, or update the open one, listing each issue
 #     branch merged into staging since main.
+#   - both have commits the other lacks (a release merge that was never synced
+#     back, a hotfix on main, or a squashed release): if staging merges cleanly
+#     into main, open the release PR as above, listing main's extra commits too.
+#     If it conflicts, stop and name the files; nothing is pushed or forced.
 #   - neither: nothing to release.
 #
 # It never merges the release PR — a human does, with a merge commit, which
@@ -22,7 +25,7 @@ step() { echo "== $1 =="; }
 
 case "${1:-}" in
   "") ;;
-  -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,/^$/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "unrecognized argument: $1 (try --help)" ;;
 esac
 
@@ -40,7 +43,8 @@ git fetch --quiet origin main staging
 main="$(git rev-parse origin/main)"
 staging="$(git rev-parse origin/staging)"
 
-# --- Sync back after a release -------------------------------------------------
+# --- Sync back after a release, or reconcile a diverged main ----------------
+main_only=""
 if [ -n "$(git rev-list -n 1 "$staging..$main")" ]; then
   if git merge-base --is-ancestor "$staging" "$main"; then
     step "Fast-forwarding staging to main ($(git rev-parse --short "$main"))"
@@ -49,18 +53,26 @@ if [ -n "$(git rev-list -n 1 "$staging..$main")" ]; then
     echo "staging is level with main; nothing left to release."
     exit 0
   fi
-  {
-    echo "bin/release: main has commits staging lacks, and staging is not an ancestor of main,"
-    echo "so staging cannot be fast-forwarded. These commits are on staging only:"
-    echo
-    git log --format='  %h %s' "$main..$staging"
-    echo
-    echo "If the release was squashed or rebased, they are already on main under other SHAs:"
-    echo "reset staging to main by hand once you have checked. If they are new work merged"
-    echo "after the release, merge origin/main into staging, then re-run. Merge release PRs"
-    echo "with a merge commit to avoid this."
-  } >&2
-  exit 1
+  # Diverged: main has commits staging lacks (a release merge never synced back,
+  # or a hotfix), and staging has new work. If staging merges cleanly into main,
+  # the release PR carries both; merging it with a merge commit makes staging an
+  # ancestor of main again, so the next run fast-forwards.
+  main_only="$(git log --format='%h %s' "$staging..$main")"
+  if ! conflicts="$(git merge-tree --write-tree --name-only --no-messages "$main" "$staging")"; then
+    {
+      echo "bin/release: main and staging have diverged, and staging does not merge cleanly"
+      echo "into origin/main. Conflicting files:"
+      echo
+      printf '%s\n' "$conflicts" | tail -n +2 | sort -u | sed 's/^/  /'
+      echo
+      echo "Commits on origin/main only:"
+      echo
+      printf '%s\n' "$main_only" | sed 's/^/  /'
+      echo
+      echo "Merge origin/main into staging through a PR, resolving the conflicts, then re-run."
+    } >&2
+    exit 1
+  fi
 fi
 
 # --- Open or refresh the release PR -------------------------------------------
@@ -102,6 +114,16 @@ body="Releases \`staging\` to \`main\` ($ahead commit(s)). Merging this deploys 
 $issues
 
 Each is labelled \`merged/staging\`; once this merges, \`close-merged-issues.yml\` closes every one not labelled \`criteria-unmet\`."
+
+if [ -n "$main_only" ]; then
+  body="$body
+
+## Already on main only
+
+\`main\` has commits \`staging\` lacks; \`staging\` merges cleanly over them:
+
+$(printf '%s\n' "$main_only" | sed -E 's/^([^ ]+) (.*)$/- `\1` \2/')"
+fi
 
 pr_url="$(gh pr list --base main --head staging --state open --json url --jq '.[0].url')"
 if [ -n "$pr_url" ]; then

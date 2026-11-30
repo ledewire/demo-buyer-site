@@ -20,6 +20,8 @@ Every change ships against a GitHub issue with falsifiable acceptance criteria.
 2. A human merges it **with a merge commit**. That deploys production, and `close-merged-issues.yml` closes every `merged/staging` issue — except one labelled `criteria-unmet`, which stays open (add that label to an issue whose acceptance criteria still need checking after release)
 3. `bin/release` again — fast-forwards `staging` to `main`
 
+Sometimes `main` and `staging` diverge: each has commits the other lacks. This happens when a release merge wasn't synced back before new work landed on `staging`, or after a hotfix merged straight into `main`. If `staging` merges cleanly into `main`, `bin/release` still opens the release PR and lists `main`'s extra commits under **Already on main only**. Merging it with a merge commit brings the branches back into line, and step 3 fast-forwards `staging` as usual. If they conflict, `bin/release` stops and names the files. Merge `origin/main` into `staging` through a PR, resolve the conflicts, then re-run it.
+
 Agents: `/issue <n>` runs this whole flow — see `.claude/skills/issue/SKILL.md`.
 
 ## Pre-PR checklist
