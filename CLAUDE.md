@@ -1,3 +1,5 @@
+@AGENTS.md
+
 ## Every change ships against an issue
 
 Work issues with **`/issue <number>`** (`.claude/skills/issue/SKILL.md`). It drives the whole flow:
@@ -12,8 +14,13 @@ PR body via `/pr` → `bin/ship --body-file <path>` → `bin/worktree land <n>` 
 - Node 26 everywhere (`.nvmrc`): CI, the devcontainer, Vercel (`engines`), and `bin/ship`, which
   refuses another major version.
 - Never hand-run `git push` or `gh pr create` for issue work; `bin/ship` refuses an unreviewed
-  `HEAD`, runs the CI checks, pushes, and opens a draft PR with `Closes #N`.
-- Do not merge PRs — a human does. Merging to `main` deploys to production.
+  `HEAD`, runs the CI checks, pushes, and opens a draft PR against `staging` with `Refs #N`.
+- Issue PRs target `staging`, which deploys the staging site; merging one labels its issue
+  `merged/staging`. Releases go through `bin/release`, which opens a `staging` → `main` PR that
+  a human merges with a merge commit. Merging to `main` deploys to production and closes the
+  `merged/staging` issues (`close-merged-issues.yml`); label an issue `criteria-unmet` to hold
+  it open past the release.
+- Do not merge PRs — a human does.
 
 ## Committing as the Ledewire bot identity
 

@@ -32,6 +32,13 @@ case "$1 $2" in
     printf '%s' "$(flag --body "$@")" > "$S/pr_body"
     echo OPEN > "$S/pr_state"
     echo https://github.com/acme/demo/pull/1 ;;
+  "pr edit")
+    printf '%s' "$(flag --body "$@")" > "$S/pr_body" ;;
+  "api "*)
+    case "$2" in
+      */check-runs) get check_runs ;;
+      *) echo "gh stub: unhandled api: $*" >&2; exit 1 ;;
+    esac ;;
   "issue view")
     case "$(flag --json "$@")" in
       state) get issue_state ;;
@@ -66,6 +73,8 @@ export type StubAnswer =
   | 'issue_body'
   | 'linked_branch'
   | 'pr_state'
+  /** what `gh api …/check-runs --jq …` prints: a `name<TAB>status<TAB>conclusion` line per run */
+  | 'check_runs'
   /** a 1-based `gh pr list` call number that fails, as a network blip would */
   | 'pr_list_fail_on'
   /** npm scripts that fail, one per line */
@@ -81,7 +90,7 @@ export type Sandbox = {
   git: (args: string[], cwd?: string) => string
   /** run bin/<script> from the primary checkout unless cwd says otherwise */
   run: (
-    script: 'ship' | 'worktree',
+    script: 'ship' | 'worktree' | 'release',
     args?: string[],
     opts?: { cwd?: string; env?: Record<string, string> },
   ) => Run
@@ -129,7 +138,7 @@ export function sandbox(): Sandbox {
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', origin], { env })
   execFileSync('git', ['init', '--quiet', '--initial-branch=main', repo], { env })
   mkdirSync(path.join(repo, 'bin'))
-  for (const script of ['ship', 'worktree']) {
+  for (const script of ['ship', 'worktree', 'release']) {
     copyFileSync(path.join(BIN, script), path.join(repo, 'bin', script))
   }
   writeFileSync(path.join(repo, '.nvmrc'), `${process.versions.node.split('.')[0]}\n`)
@@ -137,7 +146,7 @@ export function sandbox(): Sandbox {
   git(['add', '.'])
   git(['commit', '--quiet', '-m', 'initial'])
   git(['remote', 'add', 'origin', origin])
-  git(['push', '--quiet', 'origin', 'main'])
+  git(['push', '--quiet', 'origin', 'main', 'main:refs/heads/staging'])
 
   const sb: Sandbox = {
     repo,

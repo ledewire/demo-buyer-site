@@ -13,7 +13,8 @@
 #   bin/worktree land <n>    wait for issue <n>'s PR to close, then rm its worktree
 #
 # Worktrees live in ../<repo>-worktrees/<branch>. The base branch is the issue's
-# **Base branch:** field, else main.
+# **Base branch:** field, else staging: issue work lands on staging, and only a
+# release (bin/release) moves it to main.
 set -euo pipefail
 
 die() { echo "bin/worktree: $*" >&2; exit 1; }
@@ -81,7 +82,7 @@ cmd_issue() {
 
   body="$(gh issue view "$n" --json body --jq .body)"
   base="$(printf '%s\n' "$body" | sed -n 's/^\*\*Base branch:\*\* *`\{0,1\}\([^` ]*\)`\{0,1\}.*/\1/p' | head -n 1)"
-  base="${base:-main}"
+  base="${base:-staging}"
   # Anyone can write an issue body; keep it to a plain branch name before git sees it.
   case "$base" in
     ''|-*|*..*|*[!A-Za-z0-9._/-]*)
@@ -108,7 +109,7 @@ cmd_issue() {
   else
     git -C "$main_root" worktree add --quiet --track -b "$branch" "$path" "origin/$branch"
   fi
-  [ "$base" = "main" ] || git -C "$path" config "branch.$branch.shipBase" "$base"
+  git -C "$path" config "branch.$branch.shipBase" "$base"
 
   local f
   while read -r f; do

@@ -1,0 +1,46 @@
+name: Close merged issues on release
+
+# A push to `main` is a release (bin/release's `staging` -> `main` PR, merged by a
+# human), and it deploys production. Close every open issue it shipped: those
+# label-merged-issue.yml labelled `merged/staging`. `criteria-unmet` holds an
+# issue open, for work that shipped with a criterion still to check.
+# Adapted from ledewire/api's workflow of the same name.
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  close-merged-issues:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close issues this release shipped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+
+          # `--limit`: gh returns 30 by default and says nothing about the rest, so
+          # a backlog after a delayed release would silently stay open.
+          labelled=$(gh issue list --label "merged/staging" --state open --limit 200 \
+                       --json number,labels \
+                       --jq '.[] | [.number, ([.labels[].name] | index("criteria-unmet") != null)] | @tsv')
+
+          closing=0
+          while IFS=$'\t' read -r number held; do
+            [ -n "$number" ] || continue
+            if [ "$held" = "true" ]; then
+              echo "Holding issue #$number open: labelled criteria-unmet"
+              continue
+            fi
+            closing=1
+            echo "Closing issue #$number"
+            gh issue close "$number" --reason completed \
+              --comment "Closed automatically: this issue was labelled \`merged/staging\` and staging has been released to production." ||
+              echo "::warning::Issue #$number was not closed — close it by hand"
+          done <<< "$labelled"
+
+          [ "$closing" = 1 ] || echo "No shipped issues to close."
