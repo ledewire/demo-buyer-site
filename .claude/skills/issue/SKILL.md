@@ -20,13 +20,13 @@ services — the remote Ledewire API and the session cookie are its only state.
 ## 1. Start
 
 ```bash
-gh issue view <number>       # read it; base is `main` unless the body says **Base branch:**
+gh issue view <number>       # read it; base is `staging` unless the body says **Base branch:**
 bin/worktree issue <number>
 ```
 
 Links a branch to the issue (`gh issue develop`, so GitHub shows the link), adds a worktree
-for it in `../demo-buyer-site-worktrees/<branch>` from `origin/<base>`, records a non-`main`
-base for `bin/ship`, copies the gitignored local files (`.env*.local`,
+for it in `../demo-buyer-site-worktrees/<branch>` from `origin/<base>`, records the base for
+`bin/ship`, copies the gitignored local files (`.env*.local`,
 `.claude/settings.local.json`), and runs `npm ci`. It prints an `EnterWorktree path=...`
 line — run it, passing `path=`, never `name=`.
 
@@ -108,7 +108,8 @@ fresh stamp, and a fresh review if it is more than mechanical.
 Write the PR body with the [`/pr`](../pr/SKILL.md) skill — **Summary** (the smallest visual
 that makes the point: call tree, component tree, diff sketch), **Evidence** (before/after: the
 failing then passing test, or screenshots), **Merge Danger** (one- or two-way door, blast
-radius). Write it to a scratch file, not the repo. Don't add `Closes #N`; `bin/ship` does.
+radius). Write it to a scratch file, not the repo. Don't add `Refs #N` or `Closes #N`; `bin/ship`
+does (`Refs` for a PR into `staging`, `Closes` for one into `main`).
 
 ```bash
 bin/ship --body-file <path>
@@ -116,8 +117,8 @@ bin/ship --body-file <path>
 
 Refuses an unreviewed `HEAD` or a stale base, runs the same checks CI runs (typecheck, lint,
 format, tests with coverage, `npm audit`, build), pushes (tokenized URL when `GH_TOKEN` is set —
-see `CLAUDE.md`), verifies the push landed, and opens a **draft** PR with `Closes #<number>`
-above your body. Re-running is safe; it reuses the PR and leaves its body alone — after new
+see `CLAUDE.md`), verifies the push landed, and opens a **draft** PR against the base with `Refs #<number>`
+(or `Closes #<number>` when the base is `main`) above your body. Re-running is safe; it reuses the PR and leaves its body alone — after new
 commits, revise it with `/pr` and `gh pr edit --body-file <path>`. Then wait for CI and mark it ready on green:
 
 ```bash
@@ -128,8 +129,12 @@ gh pr checks --watch && gh pr ready
 
 ## 6. Hand over, and wait for the close
 
-Give the user the PR URL. **Do not merge** — a human does. Merging to `main` deploys to
-production (Vercel) and closes the issue via `Closes #N`.
+Give the user the PR URL. **Do not merge** — a human does. The PR merges into `staging`,
+which deploys the staging site and labels the issue `merged/staging`
+(`label-merged-issue.yml`). The issue stays open until a release: `bin/release` opens a
+`staging` → `main` PR, a human merges it with a merge commit, which deploys production (Vercel),
+and `close-merged-issues.yml` closes every `merged/staging` issue. If a criterion must still be
+checked after release, label the issue `criteria-unmet` and it stays open.
 
 Leave the worktree (`ExitWorktree action=keep`), then from the launch checkout, **in the
 background**:
@@ -140,8 +145,9 @@ bin/worktree land <number>   # polls until the PR closes, then removes the workt
 
 It refuses to run from inside the worktree or with no PR. A worktree with uncommitted changes
 is left standing, with the files named: decide whether they matter, then `bin/worktree rm <number>`.
-When it returns on a merge, re-check the criteria; if one turned out unmet, reopen the issue
-with a comment saying which.
+When it returns on a merge, re-check the criteria; if one turned out unmet, label the issue
+`criteria-unmet` with a comment saying which, so the release doesn't close it (reopen it if it
+is already closed).
 
 ## Writing a criterion that can fail
 

@@ -4,13 +4,21 @@
 
 Every change ships against a GitHub issue with falsifiable acceptance criteria.
 
-1. Branch from the issue: `bin/worktree issue <n>` (an issue-linked branch in its own worktree under `../demo-buyer-site-worktrees/`), or `gh issue develop <n> --base main --checkout` to stay in your checkout
+1. Branch from the issue: `bin/worktree issue <n>` (an issue-linked branch in its own worktree under `../demo-buyer-site-worktrees/`), or `gh issue develop <n> --base staging --checkout` to stay in your checkout. Issue work branches from, and merges into, `staging`
 2. Build it test-first; keep commits focused, [conventionally prefixed](#commit-messages), with a `Refs #<n>` footer
 3. Re-check every acceptance criterion against what you built
 4. Review: `/mattpocock-skills:code-review` and `/security-review` (Claude Code), then `bin/ship --reviewed`
 5. Write the PR body — **Summary** (a small visual: call tree, component tree or diff sketch), **Evidence** (before/after test run or screenshots), **Merge Danger** (one- or two-way door, blast radius); agents use the `/pr` skill
-6. `bin/ship --body-file <path>` — runs the [pre-PR checklist](#pre-pr-checklist), pushes, opens a draft PR with `Closes #<n>` above your body
-7. Mark ready once CI is green; a human merges. `bin/worktree land <n>` removes the worktree once the PR closes
+6. `bin/ship --body-file <path>` — runs the [pre-PR checklist](#pre-pr-checklist), pushes, opens a draft PR against `staging` with `Refs #<n>` above your body
+7. Mark ready once CI is green; a human merges it into `staging`, which deploys the staging site and labels the issue `merged/staging`. `bin/worktree land <n>` removes the worktree once the PR closes
+
+## Releasing to production
+
+`main` deploys production. Nothing merges into it except a release:
+
+1. `bin/release` — once `staging`'s tip has passed CI, opens a `staging` → `main` PR (or refreshes the open one) listing the issues merged since the last release
+2. A human merges it **with a merge commit**. That deploys production, and `close-merged-issues.yml` closes every `merged/staging` issue — except one labelled `criteria-unmet`, which stays open (add that label to an issue whose acceptance criteria still need checking after release)
+3. `bin/release` again — fast-forwards `staging` to `main`
 
 Agents: `/issue <n>` runs this whole flow — see `.claude/skills/issue/SKILL.md`.
 
