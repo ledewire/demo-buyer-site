@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { sandbox, type Sandbox } from './sandbox'
 
@@ -44,6 +46,27 @@ function mergeReleaseIntoMain() {
     'Merge pull request #99 from acme/staging',
     'staging',
   ])
+  sb.git(['push', '--quiet', 'origin', 'main'])
+}
+
+/** Commit `content` to `file` on the branch checked out in the primary checkout. */
+function commitFile(file: string, content: string, message: string) {
+  writeFileSync(path.join(sb.repo, file), content)
+  sb.git(['add', file])
+  sb.git(['commit', '--quiet', '-m', message])
+}
+
+/** A hotfix merged straight into main, touching a file staging never does. */
+function hotfixOnMain() {
+  sb.git(['checkout', '--quiet', 'main'])
+  commitFile('HOTFIX.md', 'fixed\n', 'fix: hotfix straight to main')
+  sb.git(['push', '--quiet', 'origin', 'main'])
+}
+
+/** A release merge commit on main that staging never got back: it changes no files. */
+function unsyncedReleaseOnMain() {
+  sb.git(['checkout', '--quiet', 'main'])
+  sb.git(['commit', '--quiet', '--allow-empty', '-m', 'Merge pull request #98 from acme/staging'])
   sb.git(['push', '--quiet', 'origin', 'main'])
 }
 
@@ -141,18 +164,67 @@ describe('bin/release', () => {
     expect(prCreates()).toEqual([])
   })
 
-  it('stops without pushing when main has commits staging cannot fast-forward to', () => {
-    mergeIntoStaging('12-the-thing')
-    // A squash-merged release: main gets a new commit, and staging is not its ancestor.
-    sb.commit('feat: the thing, squashed (#99)')
-    sb.git(['push', '--quiet', 'origin', 'main'])
-    const stagingBefore = sb.originSha('staging')
+  describe('when main and staging have diverged', () => {
+    it.each([
+      ['an unsynced release merge', unsyncedReleaseOnMain],
+      ['a hotfix', hotfixOnMain],
+    ])('opens the release PR when main has %s and staging merges cleanly', (_, onMain) => {
+      onMain()
+      const mainOnly = sb.originSha('main').slice(0, 7)
+      mergeIntoStaging('12-the-thing')
+      checksPass()
+      const stagingBefore = sb.originSha('staging')
+      const mainBefore = sb.originSha('main')
 
-    const r = sb.run('release')
+      const r = sb.run('release')
 
-    expect(r.status).not.toBe(0)
-    expect(r.out).toContain('feat: work on 12-the-thing')
-    expect(sb.originSha('staging')).toBe(stagingBefore)
-    expect(prCreates()).toEqual([])
+      expect(r.status, r.out).toBe(0)
+      expect(prCreates()).toHaveLength(1)
+      expect(prCreates()[0]).toContain('--base main --head staging')
+      const body = sb.read('pr_body')
+      expect(body).toContain('- #12 `12-the-thing`')
+      expect(body).toMatch(/^## .*main.*$/m)
+      expect(body).toContain(mainOnly)
+      expect(sb.originSha('staging')).toBe(stagingBefore)
+      expect(sb.originSha('main')).toBe(mainBefore)
+    })
+
+    it('stops without a PR or a push when staging does not merge cleanly into main', () => {
+      sb.git(['checkout', '--quiet', 'main'])
+      commitFile('README.md', 'main says this\n', 'fix: hotfix README on main')
+      sb.git(['push', '--quiet', 'origin', 'main'])
+      sb.git(['checkout', '--quiet', 'staging'])
+      sb.git(['reset', '--quiet', '--hard', 'origin/staging'])
+      commitFile('README.md', 'staging says that\n', 'docs: README on staging')
+      sb.git(['push', '--quiet', 'origin', 'staging'])
+      sb.git(['checkout', '--quiet', 'main'])
+      checksPass()
+      const stagingBefore = sb.originSha('staging')
+      const mainBefore = sb.originSha('main')
+
+      const r = sb.run('release')
+
+      expect(r.status).not.toBe(0)
+      expect(r.out).toContain('README.md')
+      expect(r.out).toContain('origin/main')
+      expect(r.out).toContain('fix: hotfix README on main')
+      expect(prCreates()).toEqual([])
+      expect(prEdits()).toEqual([])
+      expect(sb.originSha('staging')).toBe(stagingBefore)
+      expect(sb.originSha('main')).toBe(mainBefore)
+    })
+
+    it('opens no PR when the staging tip checks have not passed', () => {
+      hotfixOnMain()
+      mergeIntoStaging('12-the-thing')
+      sb.stub('check_runs', 'ci\tcompleted\tfailure\n')
+
+      const r = sb.run('release')
+
+      expect(r.status).not.toBe(0)
+      expect(r.out).toContain('ci: completed (failure)')
+      expect(prCreates()).toEqual([])
+      expect(prEdits()).toEqual([])
+    })
   })
 })
