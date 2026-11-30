@@ -1,3 +1,5 @@
+@AGENTS.md
+
 ## Every change ships against an issue
 
 Work issues with **`/issue <number>`** (`.claude/skills/issue/SKILL.md`). It drives the whole flow:
