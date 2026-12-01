@@ -53,5 +53,8 @@ export function toMcpKeyRow(key: McpApiKey): McpKeyRow {
 export function mcpKeyFlags(
   scopes: readonly McpKeyScope[],
 ): Pick<McpApiKeyCreateRequest, 'can_search' | 'can_purchase'> {
-  return { can_search: scopes.includes('mcp:search'), can_purchase: scopes.includes('mcp:purchase') }
+  return {
+    can_search: scopes.includes('mcp:search'),
+    can_purchase: scopes.includes('mcp:purchase'),
+  }
 }

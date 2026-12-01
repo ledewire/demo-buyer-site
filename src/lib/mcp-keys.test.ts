@@ -19,7 +19,12 @@ describe('mcpKeyScopes', () => {
 
   it('names a store-scoped key’s seller flags too', () => {
     expect(
-      mcpKeyScopes({ ...NONE, can_search: true, can_manage_content: true, can_read_analytics: true }),
+      mcpKeyScopes({
+        ...NONE,
+        can_search: true,
+        can_manage_content: true,
+        can_read_analytics: true,
+      }),
     ).toEqual(['mcp:search', 'mcp:manage_content', 'mcp:analytics'])
   })
 
