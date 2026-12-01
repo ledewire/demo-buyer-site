@@ -21,5 +21,6 @@ _Avoid_: API token, agent key
 
 **MCP key**:
 A key and secret, limited by Scopes, that an MCP client presents to LedeWire's MCP server on a
-Machine user's behalf. Like a Buyer API key it authenticates; a Payment key only signs payments.
+Buyer's or a Machine user's behalf. A Buyer creates their own on the API Keys page, and each
+OAuth consent mints one; a Company admin issues a Machine user's. Like a Buyer API key it authenticates; a Payment key only signs payments.
 _Avoid_: MCP token

@@ -13,6 +13,7 @@ export const mockAuth = mockClient.auth
 export const mockWallet = mockClient.wallet
 export const mockPurchases = mockClient.purchases
 export const mockUserApiKeys = mockClient.user.apiKeys
+export const mockUserMcpKeys = mockClient.user.mcpKeys
 export const mockUserPaymentKeys = mockClient.user.paymentKeys
 export const mockUserSpendCap = mockClient.user.spendCap
 export const mockCompany = mockClient.company

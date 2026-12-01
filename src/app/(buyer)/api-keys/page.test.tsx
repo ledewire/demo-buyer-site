@@ -8,16 +8,23 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/auth', () => ({ requireAuth: vi.fn() }))
 vi.mock('@/lib/ledewire', () => import('@/__mocks__/ledewire-client'))
+vi.mock('@/lib/config', () => ({ config: { ledewireBaseUrl: 'https://api.example.test' } }))
 
 import { redirect } from 'next/navigation'
 import { AuthError, LedewireError } from '@ledewire/node'
 import ApiKeysPage from './page'
-import { mockUserApiKeys, mockUserPaymentKeys, mockUserSpendCap } from '@/__mocks__/ledewire-client'
+import {
+  mockUserApiKeys,
+  mockUserMcpKeys,
+  mockUserPaymentKeys,
+  mockUserSpendCap,
+} from '@/__mocks__/ledewire-client'
 
 describe('ApiKeysPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockUserApiKeys.list.mockResolvedValue([])
+    mockUserMcpKeys.list.mockResolvedValue([])
     mockUserPaymentKeys.list.mockResolvedValue([])
     mockUserSpendCap.get.mockResolvedValue({
       cap_cents: 1500,
@@ -54,6 +61,40 @@ describe('ApiKeysPage', () => {
     expect(within(table).getByText('research-agent')).toBeInTheDocument()
     expect(screen.getByText('1 of 10')).toBeInTheDocument()
     expect(screen.getAllByText(/registerPaymentKey/).length).toBeGreaterThan(0)
+  })
+
+  it('shows separate API keys and MCP keys sections, each saying what its keys are for', async () => {
+    render(await ApiKeysPage())
+    const apiKeys = screen.getByRole('region', { name: 'API keys' })
+    expect(within(apiKeys).getByText(/REST API and the SDK/)).toBeInTheDocument()
+    expect(within(apiKeys).getByRole('button', { name: 'Create API key' })).toBeInTheDocument()
+    const mcpKeys = screen.getByRole('region', { name: 'MCP keys' })
+    expect(within(mcpKeys).getByText(/MCP clients such as Claude or VS Code/)).toBeInTheDocument()
+    expect(within(mcpKeys).getByRole('button', { name: 'Create MCP key' })).toBeInTheDocument()
+  })
+
+  it("lists the Buyer's MCP keys with their scopes and store binding", async () => {
+    mockUserMcpKeys.list.mockResolvedValue([
+      {
+        id: 'k-1',
+        label: 'Claude Desktop',
+        key: 'mcp_abc',
+        can_search: true,
+        can_purchase: true,
+        can_manage_content: true,
+        can_read_analytics: false,
+        store_id: 'store-1',
+        created_at: '2026-03-01T12:00:00Z',
+        last_used_at: null,
+      },
+    ])
+    render(await ApiKeysPage())
+    const table = screen.getByRole('table', { name: 'MCP keys' })
+    expect(within(table).getByText('Claude Desktop')).toBeInTheDocument()
+    expect(
+      within(table).getByText('mcp:search, mcp:purchase, mcp:manage_content'),
+    ).toBeInTheDocument()
+    expect(within(table).getByText('store-1')).toBeInTheDocument()
   })
 
   it('redirects to login when the spend cap read is unauthenticated', async () => {
