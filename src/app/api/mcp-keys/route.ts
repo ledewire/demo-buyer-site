@@ -2,22 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthForRoute } from '@/lib/route-auth'
 import { createBuyerClient } from '@/lib/ledewire'
 import { ledewireErrorResponse } from '@/lib/route-errors'
-import { MCP_KEY_SCOPES, isMcpKeyScope } from '@/lib/machine-users'
-import { mcpKeyFlags, mcpKeyScopes, toMcpKeyRow } from '@/lib/mcp-keys'
-
-/** The signed-in Buyer's MCP keys, OAuth-minted ones included. */
-export async function GET() {
-  const authResult = await requireAuthForRoute()
-  if (authResult instanceof NextResponse) return authResult
-
-  try {
-    const client = await createBuyerClient()
-    const keys = await client.user.mcpKeys.list()
-    return NextResponse.json(keys.map(toMcpKeyRow))
-  } catch (err) {
-    return ledewireErrorResponse(err, 'mcp-keys GET')
-  }
-}
+import { MCP_KEY_SCOPES, isMcpKeyScope, mcpKeyFlags, toMcpKeyRow } from '@/lib/mcp-keys'
 
 /**
  * Creates an MCP key for the signed-in Buyer. Only the buyer Scopes are accepted: store-scoped
@@ -51,15 +36,13 @@ export async function POST(request: NextRequest) {
       label: label.trim(),
       ...mcpKeyFlags(scopes),
     })
+    // Returned as a list row, so the page can list the key without asking again. The API's
+    // create response carries no timestamps: the key was created just now and never used.
+    const { secret, ...key } = created
+    const row = toMcpKeyRow({ ...key, created_at: new Date().toISOString(), last_used_at: null })
     // The secret is returned once; no cache may keep a copy.
     return NextResponse.json(
-      {
-        id: created.id,
-        key: created.key,
-        secret: created.secret,
-        label: created.label,
-        scopes: mcpKeyScopes(created),
-      },
+      { ...row, secret },
       { status: 201, headers: { 'Cache-Control': 'no-store' } },
     )
   } catch (err) {

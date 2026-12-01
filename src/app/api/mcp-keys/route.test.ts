@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 
-const mockList = vi.fn()
 const mockCreate = vi.fn()
 
 vi.mock('@/lib/route-auth', () => ({ requireAuthForRoute: vi.fn() }))
@@ -10,7 +9,7 @@ vi.mock('@ledewire/node', async (importOriginal) => {
   return await importOriginal<typeof import('@ledewire/node')>()
 })
 
-import { GET, POST } from './route'
+import { POST } from './route'
 import { AuthError, ForbiddenError, LedewireError } from '@ledewire/node'
 import { requireAuthForRoute } from '@/lib/route-auth'
 import { createBuyerClient } from '@/lib/ledewire'
@@ -44,57 +43,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(requireAuthForRoute).mockResolvedValue({})
   vi.mocked(createBuyerClient).mockResolvedValue({
-    user: { mcpKeys: { list: mockList, create: mockCreate } },
+    user: { mcpKeys: { create: mockCreate } },
   } as never)
-})
-
-describe('GET /api/mcp-keys', () => {
-  it('returns 401 when not authenticated', async () => {
-    unauthenticated()
-    const res = await GET()
-    expect(res.status).toBe(401)
-    expect(mockList).not.toHaveBeenCalled()
-  })
-
-  it('lists the Buyer’s MCP keys with their scopes', async () => {
-    mockList.mockResolvedValue([
-      {
-        ...FLAGS,
-        can_purchase: true,
-        id: 'k-1',
-        label: 'Claude Desktop',
-        key: 'mcp_abc',
-        created_at: '2026-01-02T00:00:00Z',
-        last_used_at: null,
-      },
-    ])
-    const res = await GET()
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual([
-      {
-        id: 'k-1',
-        label: 'Claude Desktop',
-        key: 'mcp_abc',
-        scopes: ['mcp:search', 'mcp:purchase'],
-        store_id: null,
-        created_at: '2026-01-02T00:00:00Z',
-        last_used_at: null,
-      },
-    ])
-  })
-
-  it('passes a LedewireError status through', async () => {
-    mockList.mockRejectedValue(new ForbiddenError('Machine users cannot'))
-    const res = await GET()
-    expect(res.status).toBe(403)
-  })
-
-  it('returns 500 on an unexpected error', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockList.mockRejectedValue(new Error('boom'))
-    const res = await GET()
-    expect(res.status).toBe(500)
-  })
 })
 
 describe('POST /api/mcp-keys', () => {
@@ -128,7 +78,8 @@ describe('POST /api/mcp-keys', () => {
     expect(mockCreate).not.toHaveBeenCalled()
   })
 
-  it('creates the key and returns its secret once, uncached', async () => {
+  it('creates the key and returns it as a list row with its secret, once and uncached', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-06T07:08:09Z') })
     mockCreate.mockResolvedValue({
       ...FLAGS,
       id: 'k-1',
@@ -145,13 +96,18 @@ describe('POST /api/mcp-keys', () => {
       can_search: true,
       can_purchase: false,
     })
+    // The API's create response has no timestamps: it was created just now and never used.
     expect(await res.json()).toEqual({
       id: 'k-1',
       key: 'mcp_abc',
       secret: 's3cret',
       label: 'Claude Desktop',
       scopes: ['mcp:search'],
+      store_id: null,
+      created_at: '2026-05-06T07:08:09.000Z',
+      last_used_at: null,
     })
+    vi.useRealTimers()
   })
 
   it('creates a purchase-only key without the API’s search default', async () => {

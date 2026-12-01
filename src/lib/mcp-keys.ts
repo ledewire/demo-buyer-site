@@ -1,5 +1,17 @@
-import type { McpApiKey, McpApiKeyCreateRequest } from '@ledewire/node'
-import type { McpKeyScope } from './machine-users'
+import type { CompanyMachineUserMcpKey, McpApiKey, McpApiKeyCreateRequest } from '@ledewire/node'
+
+/** A Scope a buyer MCP key can be created with; store scopes are never issued from this site. */
+export type McpKeyScope = CompanyMachineUserMcpKey['scopes'][number]
+
+/**
+ * The Scopes a new MCP key may carry, for a Buyer's own keys and a Machine user's alike.
+ * Shared by the routes and the create forms.
+ */
+export const MCP_KEY_SCOPES: readonly McpKeyScope[] = ['mcp:search', 'mcp:purchase']
+
+export function isMcpKeyScope(value: unknown): value is McpKeyScope {
+  return MCP_KEY_SCOPES.includes(value as McpKeyScope)
+}
 
 type ScopeFlags = Pick<
   McpApiKey,

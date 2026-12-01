@@ -2,7 +2,7 @@
 
 import type { CompanyMachineUserBuyerKey, CompanyMachineUserMcpKey } from '@ledewire/node'
 import KeyManager, { type KeyManagerConfig, type KeyRow } from '@/components/KeyManager'
-import { MCP_KEY_SCOPES } from '@/lib/machine-users'
+import { MCP_KEY_SCOPES } from '@/lib/mcp-keys'
 
 type ListedFields = 'id' | 'key' | 'created_at' | 'last_used_at'
 

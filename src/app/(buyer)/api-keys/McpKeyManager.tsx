@@ -1,8 +1,7 @@
 'use client'
 
 import KeyManager, { type KeyManagerConfig, type KeyRow } from '@/components/KeyManager'
-import { MCP_KEY_SCOPES } from '@/lib/machine-users'
-import type { McpKeyRow } from '@/lib/mcp-keys'
+import { MCP_KEY_SCOPES, type McpKeyRow } from '@/lib/mcp-keys'
 
 interface Props {
   initialKeys: McpKeyRow[]
@@ -29,12 +28,6 @@ export default function McpKeyManager({ initialKeys, mcpEndpoint }: Props) {
     verbs: { open: 'Create MCP key', submit: 'Create', busy: 'Creating…' },
   }
   return (
-    <KeyManager
-      config={config}
-      apiPath="/api/mcp-keys"
-      initialKeys={initialKeys}
-      toRow={toRow}
-      reloadAfterIssue
-    />
+    <KeyManager config={config} apiPath="/api/mcp-keys" initialKeys={initialKeys} toRow={toRow} />
   )
 }

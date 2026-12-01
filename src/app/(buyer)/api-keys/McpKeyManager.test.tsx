@@ -105,35 +105,33 @@ describe('McpKeyManager', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
-  it('will not create a key without a label', async () => {
+  it.each([
+    ['an empty label', ''],
+    ['a label of only spaces', '   '],
+  ])('will not create a key with %s', async (_case, label) => {
     global.fetch = vi.fn()
     renderManager()
     await openForm()
-    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+    if (label) await userEvent.type(screen.getByLabelText('Label'), label)
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Label'), '{enter}')
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
-  it('shows the key:secret and endpoint once, then lists the key without a reload', async () => {
+  it('shows the key:secret and endpoint once, then lists the key without a page reload', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    const created = makeKey({
-      id: 'k-9',
-      label: 'ci',
-      key: 'mcp_new',
-      scopes: ['mcp:search', 'mcp:purchase'],
-    })
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse(201, {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse(201, {
+        ...makeKey({
           id: 'k-9',
-          key: 'mcp_new',
-          secret: 'f00dcafe',
           label: 'ci',
+          key: 'mcp_new',
           scopes: ['mcp:search', 'mcp:purchase'],
         }),
-      )
-      .mockResolvedValueOnce(jsonResponse(200, [created]))
+        secret: 'f00dcafe',
+      }),
+    )
     global.fetch = fetchMock
     renderManager()
 
@@ -156,7 +154,7 @@ describe('McpKeyManager', () => {
 
     await userEvent.click(within(panel).getByRole('button', { name: "I've saved the secret" }))
     expect(screen.queryByText(/f00dcafe/)).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/mcp-keys')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     const table = screen.getByRole('table', { name: 'MCP keys' })
     expect(within(table).getByText('ci')).toBeInTheDocument()
   })

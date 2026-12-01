@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthForRoute } from '@/lib/route-auth'
 import { createBuyerClient } from '@/lib/ledewire'
 import { ledewireErrorResponse } from '@/lib/route-errors'
-import { MCP_KEY_SCOPES, isMcpKeyScope } from '@/lib/machine-users'
+import { MCP_KEY_SCOPES, isMcpKeyScope } from '@/lib/mcp-keys'
 
 interface Params {
   params: Promise<{ id: string }>

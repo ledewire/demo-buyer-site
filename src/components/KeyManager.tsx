@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react'
 import { formatDate } from '@/lib/format'
-import type { McpKeyScope } from '@/lib/machine-users'
+import type { McpKeyScope } from '@/lib/mcp-keys'
 
 /** A key as the list shows it; `name` is a Buyer key's name or an MCP key's label. */
 export interface KeyRow {
@@ -45,20 +45,12 @@ interface Props<T> {
   initialKeys: T[]
   /** Maps a key as the server lists it, or as POST returns it, to a list row. */
   toRow: (key: T) => KeyRow
-  /** Re-fetch the list (GET `apiPath`) after issuing, for a POST response that isn't a full row. */
-  reloadAfterIssue?: boolean
 }
 
 const TH = 'px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider'
 
 /** Lists, issues and revokes keys of one kind. */
-export default function KeyManager<T>({
-  config,
-  apiPath,
-  initialKeys,
-  toRow,
-  reloadAfterIssue = false,
-}: Props<T>) {
+export default function KeyManager<T>({ config, apiPath, initialKeys, toRow }: Props<T>) {
   const { title, description, nameField, nameLabel, scopeOptions, showStore, mcpEndpoint, verbs } =
     config
   const defaultScopes = config.defaultScopes ?? []
@@ -78,20 +70,17 @@ export default function KeyManager<T>({
   const nameInputId = useId()
   const scopesHintId = useId()
   const needsScope = scopeOptions !== null && scopes.length === 0
+  // A label of only spaces is blank: the routes refuse it, so don't send it.
+  const cannotIssue = needsScope || !name.trim()
   const credential = issued ? `${issued.key}:${issued.secret}` : ''
 
   function toggleScope(options: readonly McpKeyScope[], scope: McpKeyScope) {
     setScopes((prev) => options.filter((s) => (s === scope ? !prev.includes(s) : prev.includes(s))))
   }
 
-  async function reloadKeys() {
-    const res = await fetch(apiPath)
-    if (res.ok) setKeys(((await res.json()) as T[]).map(toRow))
-  }
-
   async function handleIssue(e: React.FormEvent) {
     e.preventDefault()
-    if (needsScope) return
+    if (cannotIssue) return
     setError(null)
     setIssuing(true)
     try {
@@ -110,8 +99,7 @@ export default function KeyManager<T>({
       setShowForm(false)
       setName('')
       setScopes([...defaultScopes])
-      if (reloadAfterIssue) await reloadKeys()
-      else setKeys((prev) => [...prev, toRow(data)])
+      setKeys((prev) => [...prev, toRow(data)])
     } catch {
       setError('Network error — please try again')
     } finally {
@@ -272,7 +260,7 @@ export default function KeyManager<T>({
           <div className="flex space-x-3">
             <button
               type="submit"
-              disabled={issuing || needsScope}
+              disabled={issuing || cannotIssue}
               className="px-4 py-2 border border-transparent rounded-md shadow-xs text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
             >
               {issuing ? verbs.busy : verbs.submit}
