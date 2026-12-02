@@ -31,14 +31,17 @@ function mockFetchOnce(status: number, body: object) {
   } as Response)
 }
 
-function renderBrowser(bulkLicensable = true) {
-  return render(
+/** Renders the browser and waits for the first page it loads on open, which answers `first`. */
+async function renderBrowser({ first = page([]), bulkLicensable = true } = {}) {
+  mockFetchOnce(200, first)
+  render(
     <WorksBrowser
       publicationId="pub-1"
       publicationName="Pub One"
       bulkLicensable={bulkLicensable}
     />,
   )
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled())
 }
 
 const stored = () => JSON.parse(sessionStorage.getItem('lw_export_selection') ?? '[]')
@@ -50,9 +53,58 @@ describe('WorksBrowser', () => {
     global.fetch = vi.fn()
   })
 
+  it('lists the first page of works on open, with no filters', async () => {
+    await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
+    expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledWith('/api/publications/pub-1/works')
+  })
+
+  it('shows it is loading, with the filters locked, until the first page arrives', async () => {
+    let resolve!: (r: Response) => void
+    vi.mocked(global.fetch).mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    render(<WorksBrowser publicationId="pub-1" publicationName="Pub One" bulkLicensable />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading articles…')
+    expect(screen.getByRole('button', { name: 'Find articles' })).toBeDisabled()
+    expect(screen.getByLabelText('Page kind')).toBeDisabled()
+
+    resolve({
+      ok: true,
+      status: 200,
+      json: async () => page([{ url: 'https://a.example/1', last_mod: null }]),
+    } as Response)
+    await screen.findByText('https://a.example/1')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled()
+    expect(screen.getByLabelText('Page kind')).toBeEnabled()
+  })
+
+  it('says why the first page failed, and searching still works after', async () => {
+    mockFetchOnce(429, { error: 'slow down' })
+    render(<WorksBrowser publicationId="pub-1" publicationName="Pub One" bulkLicensable />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
+
+    mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
+    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+    expect(await screen.findByText('https://a.example/1')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('loads more after the first page with its cursor and no filters', async () => {
+    await renderBrowser({
+      first: page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
+    })
+    mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
+    expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/publications/pub-1/works?cursor=c2')
+  })
+
   it('searches with the date range and lists works', async () => {
+    await renderBrowser()
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: '2026-01-05T00:00:00Z' }]))
-    renderBrowser()
     await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
     await userEvent.type(screen.getByLabelText('To'), '2026-01-31')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
@@ -63,9 +115,8 @@ describe('WorksBrowser', () => {
   })
 
   it("shows each work's page kind and topics as readable labels", async () => {
-    mockFetchOnce(
-      200,
-      page([
+    await renderBrowser({
+      first: page([
         {
           url: 'https://a.example/1',
           last_mod: null,
@@ -73,25 +124,23 @@ describe('WorksBrowser', () => {
           topics: ['sports', 'books-and-literature'],
         },
       ]),
-    )
-    renderBrowser()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    const row = (await screen.findByText('https://a.example/1')).closest('tr')!
+    })
+    const row = screen.getByText('https://a.example/1').closest('tr')!
     expect(within(row).getByText('Section index')).toBeInTheDocument()
     expect(within(row).getByText('Sports')).toBeInTheDocument()
     expect(within(row).getByText('Books and literature')).toBeInTheDocument()
   })
 
-  it('searches with the chosen page kind', async () => {
+  it('reloads with the chosen page kind as soon as it changes', async () => {
+    await renderBrowser()
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
-    renderBrowser()
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await screen.findByText('https://a.example/1')
-    expect(global.fetch).toHaveBeenCalledWith('/api/publications/pub-1/works?page_kind=article')
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/publications/pub-1/works?page_kind=article')
   })
 
   it('changing the page kind after a search reloads from the first page', async () => {
+    await renderBrowser()
     mockFetchOnce(
       200,
       page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
@@ -105,7 +154,6 @@ describe('WorksBrowser', () => {
       page([{ url: 'https://a.example/9', last_mod: null }], { next_cursor: 'c9' }),
     )
     mockFetchOnce(200, page([{ url: 'https://a.example/10', last_mod: null }]))
-    renderBrowser()
     await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await screen.findByText('https://a.example/1')
@@ -129,12 +177,9 @@ describe('WorksBrowser', () => {
   })
 
   it('locks the page kind while a load is in flight', async () => {
-    mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
+    await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
     let resolve!: (r: Response) => void
     vi.mocked(global.fetch).mockReturnValueOnce(new Promise((r) => (resolve = r)))
-    renderBrowser()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    await screen.findByText('https://a.example/1')
 
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
     expect(screen.getByLabelText('Page kind')).toBeDisabled()
@@ -149,11 +194,8 @@ describe('WorksBrowser', () => {
   })
 
   it('puts the page kind back when changing it fails', async () => {
-    mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
+    await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
     mockFetchOnce(429, { error: 'slow down' })
-    renderBrowser()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    await screen.findByText('https://a.example/1')
 
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
 
@@ -163,10 +205,9 @@ describe('WorksBrowser', () => {
   })
 
   it('says an empty page with more pages behind it is not the end', async () => {
+    await renderBrowser()
     mockFetchOnce(200, page([], { next_cursor: 'c2' }))
-    renderBrowser()
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Media')
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(
       await screen.findByText('No matching articles on this page — load more to keep looking.'),
     ).toBeInTheDocument()
@@ -175,16 +216,13 @@ describe('WorksBrowser', () => {
   })
 
   it('selects a single work and all shown works', async () => {
-    mockFetchOnce(
-      200,
-      page([
+    await renderBrowser({
+      first: page([
         { url: 'https://a.example/1', last_mod: null },
         { url: 'https://a.example/2', last_mod: null },
       ]),
-    )
-    renderBrowser()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    await userEvent.click(await screen.findByLabelText('Select https://a.example/1'))
+    })
+    await userEvent.click(screen.getByLabelText('Select https://a.example/1'))
     expect(stored()).toEqual([
       { url: 'https://a.example/1', publicationId: 'pub-1', publicationName: 'Pub One' },
     ])
@@ -198,16 +236,12 @@ describe('WorksBrowser', () => {
   })
 
   it('filters shown works by URL', async () => {
-    mockFetchOnce(
-      200,
-      page([
+    await renderBrowser({
+      first: page([
         { url: 'https://a.example/sports/1', last_mod: null },
         { url: 'https://a.example/news/2', last_mod: null },
       ]),
-    )
-    renderBrowser()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    await screen.findByText('https://a.example/news/2')
+    })
     await userEvent.type(screen.getByLabelText('Filter by URL'), 'sports')
     expect(screen.queryByText('https://a.example/news/2')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
@@ -215,12 +249,12 @@ describe('WorksBrowser', () => {
   })
 
   it('loads more with the cursor and the original range', async () => {
+    await renderBrowser()
     mockFetchOnce(
       200,
       page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
     )
     mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
-    renderBrowser()
     await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await screen.findByText('https://a.example/1')
@@ -235,39 +269,41 @@ describe('WorksBrowser', () => {
   })
 
   it('notes when the date range is unsupported', async () => {
+    await renderBrowser()
     mockFetchOnce(200, page([], { date_filter: 'unsupported' }))
-    renderBrowser()
+    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(await screen.findByText(/date range was ignored/i)).toBeInTheDocument()
     expect(screen.getByText('No articles found.')).toBeInTheDocument()
   })
 
   it('disables selection for publications that are not bulk licensable', async () => {
-    mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
-    renderBrowser(false)
+    await renderBrowser({
+      first: page([{ url: 'https://a.example/1', last_mod: null }]),
+      bulkLicensable: false,
+    })
     expect(screen.getByText(/isn.t available for bulk licensing/i)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    expect(await screen.findByLabelText('Select https://a.example/1')).toBeDisabled()
+    expect(screen.getByLabelText('Select https://a.example/1')).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Select all shown' })).not.toBeInTheDocument()
   })
 
   it('explains rate limiting', async () => {
+    await renderBrowser()
     mockFetchOnce(429, { error: 'slow down' })
-    renderBrowser()
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
   })
 
   it('shows API errors', async () => {
+    await renderBrowser()
     mockFetchOnce(400, { error: 'from must be YYYY-MM-DD' })
-    renderBrowser()
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('from must be YYYY-MM-DD')
   })
 
   it('shows a network error', async () => {
+    await renderBrowser()
     vi.mocked(global.fetch).mockRejectedValueOnce(new Error('offline'))
-    renderBrowser()
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/network error/i))
   })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
@@ -42,21 +42,28 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     pageKind: '',
   })
   const [filter, setFilter] = useState('')
-  const [loading, setLoading] = useState(false)
+  // True from the start: the first page loads on open.
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   /** Loads a page of works; resolves to whether it loaded. */
-  async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
+  function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
     setError(null)
     setLoading(true)
+    return fetchPage(filters, cursor)
+  }
+
+  /** `load` without its reset of `error` and `loading`, for a caller that has already set them. */
+  async function fetchPage(filters: WorksFilters, cursor?: string): Promise<boolean> {
     try {
       const qs = new URLSearchParams()
       if (filters.from) qs.set('from', filters.from)
       if (filters.to) qs.set('to', filters.to)
       if (filters.pageKind) qs.set('page_kind', filters.pageKind)
       if (cursor) qs.set('cursor', cursor)
+      const query = qs.toString()
       const res = await fetch(
-        `/api/publications/${encodeURIComponent(publicationId)}/works?${qs.toString()}`,
+        `/api/publications/${encodeURIComponent(publicationId)}/works${query ? `?${query}` : ''}`,
       )
       const data = await res.json()
       if (!res.ok) {
@@ -80,6 +87,13 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
       setLoading(false)
     }
   }
+
+  // Opens on the first page with no filters, so the Buyer sees articles straight away.
+  // `loading` starts true and `error` null, so this skips load's reset of them.
+  useEffect(() => {
+    fetchPage({ from: '', to: '', pageKind: '' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per publication
+  }, [publicationId])
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault()
@@ -163,7 +177,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           disabled={loading}
           className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
         >
-          {loading && !works ? 'Searching…' : 'Find articles'}
+          Find articles
         </button>
       </form>
 
@@ -173,6 +187,12 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-sm px-3 py-2"
         >
           {error}
+        </p>
+      )}
+
+      {loading && !works && (
+        <p role="status" className="text-sm text-gray-500 py-8 text-center">
+          Loading articles…
         </p>
       )}
 
