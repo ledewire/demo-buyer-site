@@ -62,9 +62,9 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`
 }
 
-/** "1 article", "3 articles". */
-function articles(n: number): string {
-  return n === 1 ? '1 article' : `${n} articles`
+/** A count with its noun: "1 article", "3 articles". */
+function countOf(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
 
 function exclusionLabel(ex: Exclusion): string {
@@ -166,6 +166,9 @@ export default function ExportDetail({ initialAcquisition }: Props) {
   const canRequote = isQuoted && (expired || acq.quote_state === 'failed')
   const canCancel = isQuoted || acq.status === 'authorized' || acq.status === 'acquiring'
   const runOver = acq.status === 'settled' || acq.status === 'failed' || acq.status === 'cancelled'
+  // A hold is on offer (an approvable quote) or in place (a running export). Otherwise — an
+  // expired quote, or a run that captured or released it — the figure is only what was quoted.
+  const holdInPlay = canAuthorize || acq.status === 'authorized' || acq.status === 'acquiring'
   const showCorpus = acq.status === 'settled' || (runOver && acq.delivery.delivered > 0)
 
   // Approving is one decision for the Buyer. The API still takes the acknowledgement as its
@@ -174,7 +177,7 @@ export default function ExportDetail({ initialAcquisition }: Props) {
   function approve() {
     const excluded =
       excludedCount > 0
-        ? `${articles(excludedCount)} won't be included: ${acq.exclusions
+        ? `${countOf(excludedCount, 'article')} won't be included: ${acq.exclusions
             .map((ex) => `${exclusionLabel(ex)} (${ex.count})`)
             .join(', ')}.\n\n`
         : ''
@@ -209,15 +212,15 @@ export default function ExportDetail({ initialAcquisition }: Props) {
 
       <p className="text-sm text-gray-600">
         {acq.submitted_work_count} requested · {acq.work_count} priced ·{' '}
-        {acq.publication_count === 1 ? '1 publication' : `${acq.publication_count} publications`} ·
-        created {formatDate(acq.created_at)}
+        {countOf(acq.publication_count, 'publication')} · created {formatDate(acq.created_at)}
       </p>
 
-      {/* Once the run is over the hold has been captured or released, so "held" no longer holds. */}
-      {quoteReady && !runOver && (
+      {quoteReady && (
         <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-1">
           <h2 className="sr-only">Quote</h2>
-          <p className="text-2xl font-semibold text-gray-900">Up to {maximumHold} held</p>
+          <p className="text-2xl font-semibold text-gray-900">
+            {holdInPlay ? `Up to ${maximumHold} held` : `Quoted at up to ${maximumHold}`}
+          </p>
           <p className="text-sm text-gray-600">
             {formatMicros(quote.firm_micros)} at firm prices +{' '}
             {formatMicros(quote.estimated_micros)} at estimated prices
@@ -229,7 +232,7 @@ export default function ExportDetail({ initialAcquisition }: Props) {
       {excludedCount > 0 && (
         <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
           <h2 className="text-sm font-semibold text-gray-900">
-            {articles(excludedCount)} won&apos;t be included
+            {countOf(excludedCount, 'article')} won&apos;t be included
           </h2>
           <table className="min-w-full text-sm">
             <tbody className="divide-y divide-gray-100">

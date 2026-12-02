@@ -59,10 +59,23 @@ describe('ExportDetail', () => {
     expect(screen.getByText('Duplicate URL')).toBeInTheDocument()
   })
 
-  it('stops describing a hold once the run is over', () => {
+  it.each<[string, Partial<AcquisitionResponse>]>([
+    ['an expired quote', { quote: { ...makeAcq().quote, expires_at: PAST } }],
+    ['a settled export', { status: 'settled' }],
+    ['a cancelled export', { status: 'cancelled' }],
+  ])('shows what was quoted, not a hold, for %s', (_, overrides) => {
     vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}))
-    render(<ExportDetail initialAcquisition={makeAcq({ status: 'settled' })} />)
+    render(<ExportDetail initialAcquisition={makeAcq(overrides)} />)
+    expect(screen.getByText('Quoted at up to $2.50')).toBeInTheDocument()
     expect(screen.queryByText(/held$/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('$1.2345 at firm prices + $1.5000 at estimated prices'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the hold while the export is running', () => {
+    render(<ExportDetail initialAcquisition={makeAcq({ status: 'acquiring' })} />)
+    expect(screen.getByText('Up to $2.50 held')).toBeInTheDocument()
   })
 
   it('hides the exclusions when nothing was excluded', () => {
