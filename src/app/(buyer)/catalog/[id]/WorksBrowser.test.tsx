@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { StrictMode } from 'react'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PublicationWork } from '@ledewire/node'
@@ -31,18 +32,30 @@ function mockFetchOnce(status: number, body: object) {
   } as Response)
 }
 
-/** Renders the browser and waits for the first page it loads on open, which answers `first`. */
-async function renderBrowser({ first = page([]), bulkLicensable = true } = {}) {
-  mockFetchOnce(200, first)
-  render(
+/** Renders the browser without waiting for the first page it loads on open. */
+function mount({
+  bulkLicensable = true,
+  wrapper,
+}: { bulkLicensable?: boolean; wrapper?: typeof StrictMode } = {}) {
+  return render(
     <WorksBrowser
       publicationId="pub-1"
       publicationName="Pub One"
       bulkLicensable={bulkLicensable}
     />,
+    { wrapper },
   )
+}
+
+/** Renders the browser and waits for the first page it loads on open, which answers `first`. */
+async function renderBrowser({ first = page([]), bulkLicensable = true } = {}) {
+  mockFetchOnce(200, first)
+  mount({ bulkLicensable })
   await waitFor(() => expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled())
 }
+
+/** The URLs the browser requested, in order. */
+const requested = () => vi.mocked(global.fetch).mock.calls.map(([url]) => url)
 
 const stored = () => JSON.parse(sessionStorage.getItem('lw_export_selection') ?? '[]')
 
@@ -56,14 +69,32 @@ describe('WorksBrowser', () => {
   it('lists the first page of works on open, with no filters', async () => {
     await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenCalledTimes(1)
-    expect(global.fetch).toHaveBeenCalledWith('/api/publications/pub-1/works')
+    expect(requested()).toEqual(['/api/publications/pub-1/works'])
+  })
+
+  it('keeps only the latest first-page load when the browser mounts twice', async () => {
+    // Strict Mode mounts, unmounts and remounts. The first load's answer, arriving last,
+    // must not replace the second's.
+    let resolveStale!: (r: Response) => void
+    vi.mocked(global.fetch).mockReturnValueOnce(new Promise((r) => (resolveStale = r)))
+    mockFetchOnce(200, page([{ url: 'https://a.example/fresh', last_mod: null }]))
+    mount({ wrapper: StrictMode })
+    expect(await screen.findByText('https://a.example/fresh')).toBeInTheDocument()
+
+    resolveStale({
+      ok: true,
+      status: 200,
+      json: async () => page([{ url: 'https://a.example/stale', last_mod: null }]),
+    } as Response)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByText('https://a.example/stale')).not.toBeInTheDocument()
+    expect(screen.getByText('https://a.example/fresh')).toBeInTheDocument()
   })
 
   it('shows it is loading, with the filters locked, until the first page arrives', async () => {
     let resolve!: (r: Response) => void
     vi.mocked(global.fetch).mockReturnValueOnce(new Promise((r) => (resolve = r)))
-    render(<WorksBrowser publicationId="pub-1" publicationName="Pub One" bulkLicensable />)
+    mount()
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading articles…')
     expect(screen.getByRole('button', { name: 'Find articles' })).toBeDisabled()
@@ -82,7 +113,7 @@ describe('WorksBrowser', () => {
 
   it('says why the first page failed, and searching still works after', async () => {
     mockFetchOnce(429, { error: 'slow down' })
-    render(<WorksBrowser publicationId="pub-1" publicationName="Pub One" bulkLicensable />)
+    mount()
     expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
 
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
@@ -99,7 +130,7 @@ describe('WorksBrowser', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenLastCalledWith('/api/publications/pub-1/works?cursor=c2')
+    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?cursor=c2')
   })
 
   it('searches with the date range and lists works', async () => {
@@ -109,9 +140,7 @@ describe('WorksBrowser', () => {
     await userEvent.type(screen.getByLabelText('To'), '2026-01-31')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(await screen.findByText('https://a.example/1')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenCalledWith(
-      '/api/publications/pub-1/works?from=2026-01-01&to=2026-01-31',
-    )
+    expect(requested()).toContain('/api/publications/pub-1/works?from=2026-01-01&to=2026-01-31')
   })
 
   it("shows each work's page kind and topics as readable labels", async () => {
@@ -136,7 +165,7 @@ describe('WorksBrowser', () => {
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
     await screen.findByText('https://a.example/1')
-    expect(global.fetch).toHaveBeenLastCalledWith('/api/publications/pub-1/works?page_kind=article')
+    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?page_kind=article')
   })
 
   it('changing the page kind after a search reloads from the first page', async () => {
@@ -163,7 +192,7 @@ describe('WorksBrowser', () => {
     await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
 
     expect(await screen.findByText('https://a.example/9')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenLastCalledWith(
+    expect(requested().at(-1)).toBe(
       '/api/publications/pub-1/works?from=2026-01-01&page_kind=article',
     )
     expect(screen.queryByText('https://a.example/1')).not.toBeInTheDocument()
@@ -171,7 +200,7 @@ describe('WorksBrowser', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/10')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenLastCalledWith(
+    expect(requested().at(-1)).toBe(
       '/api/publications/pub-1/works?from=2026-01-01&page_kind=article&cursor=c9',
     )
   })
@@ -262,9 +291,7 @@ describe('WorksBrowser', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(global.fetch).toHaveBeenLastCalledWith(
-      '/api/publications/pub-1/works?from=2026-01-01&cursor=c2',
-    )
+    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?from=2026-01-01&cursor=c2')
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 
