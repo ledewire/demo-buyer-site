@@ -44,14 +44,52 @@ describe('ExportDetail', () => {
     vi.useRealTimers()
   })
 
-  it('renders counts, quote and labelled exclusions', () => {
+  it('renders counts on one line, the hold first, and labelled exclusions', () => {
     render(<ExportDetail initialAcquisition={makeAcq()} />)
-    expect(screen.getByText('quoted')).toBeInTheDocument()
-    expect(screen.getByText('10')).toBeInTheDocument()
-    expect(screen.getByText('$1.2345')).toBeInTheDocument()
-    expect(screen.getByText('$1.5000')).toBeInTheDocument()
-    expect(screen.getByText('$2.50')).toBeInTheDocument()
+    expect(screen.getByText(/10 requested · 8 priced · 2 publications/)).toBeInTheDocument()
+    expect(screen.queryByText('Articles submitted')).not.toBeInTheDocument()
+    expect(screen.getByText('Up to $2.50 held')).toBeInTheDocument()
+    expect(
+      screen.getByText('$1.2345 at firm prices + $1.5000 at estimated prices'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Only delivered articles are charged.')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: "2 articles won't be included" }),
+    ).toBeInTheDocument()
     expect(screen.getByText('Duplicate URL')).toBeInTheDocument()
+  })
+
+  it('stops describing a hold once the run is over', () => {
+    vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}))
+    render(<ExportDetail initialAcquisition={makeAcq({ status: 'settled' })} />)
+    expect(screen.queryByText(/held$/)).not.toBeInTheDocument()
+  })
+
+  it('hides the exclusions when nothing was excluded', () => {
+    render(<ExportDetail initialAcquisition={makeAcq({ exclusions: [] })} />)
+    expect(screen.queryByText(/won.t be included/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/no articles were excluded/i)).not.toBeInTheDocument()
+  })
+
+  it.each<[string, Partial<AcquisitionResponse>, string | RegExp]>([
+    ['a pending quote', { quote_state: 'pending' }, 'Pricing your selection…'],
+    ['a failed quote', { quote_state: 'failed' }, 'Pricing failed'],
+    ['a ready quote', {}, /^Ready to approve · quote expires /],
+    [
+      'an expired quote',
+      { quote: { ...makeAcq().quote, expires_at: PAST } },
+      'This quote has expired',
+    ],
+    ['an authorized export', { status: 'authorized' }, 'Buying and delivering articles…'],
+    ['an acquiring export', { status: 'acquiring' }, 'Buying and delivering articles…'],
+    ['a settled export', { status: 'settled' }, 'Done'],
+    ['a cancelled export', { status: 'cancelled' }, 'Cancelled'],
+    ['a failed export', { status: 'failed' }, 'This export failed'],
+  ])('describes %s in plain words', (_, overrides, status) => {
+    vi.mocked(global.fetch).mockReturnValue(new Promise(() => {}))
+    render(<ExportDetail initialAcquisition={makeAcq(overrides)} />)
+    expect(screen.getByText(status)).toBeInTheDocument()
+    expect(screen.queryByText(/^Quote:/)).not.toBeInTheDocument()
   })
 
   it('labels an SEC filing excluded because it is sold only one at a time', () => {
@@ -76,38 +114,100 @@ describe('ExportDetail', () => {
     expect(screen.getByRole('button', { name: 'Re-quote' })).toBeInTheDocument()
   })
 
-  it('acknowledges exclusions then offers approval', async () => {
+  describe('approving', () => {
     const acknowledged = makeAcq({
       quote: { ...makeAcq().quote, exclusions_acknowledged_at: '2026-10-01T01:00:00Z' },
     })
-    vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(200, acknowledged))
-    render(<ExportDetail initialAcquisition={makeAcq()} />)
-    expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Acknowledge exclusions' }))
-    expect(global.fetch).toHaveBeenCalledWith('/api/exports/acq-1/acknowledge', { method: 'POST' })
-    expect(await screen.findByRole('button', { name: 'Approve & place hold' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Acknowledge exclusions' })).not.toBeInTheDocument()
-  })
+    const posted = () =>
+      vi
+        .mocked(global.fetch)
+        .mock.calls.filter(([, init]) => init?.method === 'POST')
+        .map(([url]) => url)
 
-  it('authorizes only after confirmation naming the maximum hold', async () => {
-    const confirmSpy = vi
-      .spyOn(window, 'confirm')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true)
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      jsonResponse(200, makeAcq({ status: 'acquiring', poll_after_seconds: undefined })),
-    )
-    const acq = makeAcq({
-      quote: { ...makeAcq().quote, exclusions_acknowledged_at: '2026-10-01T01:00:00Z' },
+    it('offers one approve step and no separate acknowledgement', () => {
+      render(<ExportDetail initialAcquisition={makeAcq()} />)
+      expect(screen.getByRole('button', { name: 'Approve & place hold' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /acknowledge/i })).not.toBeInTheDocument()
     })
-    render(<ExportDetail initialAcquisition={acq} />)
-    const approve = screen.getByRole('button', { name: 'Approve & place hold' })
-    await userEvent.click(approve)
-    expect(global.fetch).not.toHaveBeenCalled()
-    expect(confirmSpy.mock.calls[0][0]).toContain('$2.50')
-    await userEvent.click(approve)
-    expect(global.fetch).toHaveBeenCalledWith('/api/exports/acq-1/authorize', { method: 'POST' })
-    expect(await screen.findByText('acquiring')).toBeInTheDocument()
+
+    it('acknowledges the exclusions, then authorizes, on one confirmation', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(global.fetch)
+        .mockResolvedValueOnce(jsonResponse(200, acknowledged))
+        .mockResolvedValueOnce(jsonResponse(200, makeAcq({ status: 'authorized' })))
+      render(<ExportDetail initialAcquisition={makeAcq()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      expect(await screen.findByText('Buying and delivering articles…')).toBeInTheDocument()
+      expect(posted()).toEqual(['/api/exports/acq-1/acknowledge', '/api/exports/acq-1/authorize'])
+    })
+
+    it('names the exclusions and the maximum hold in the confirmation', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      render(
+        <ExportDetail
+          initialAcquisition={makeAcq({
+            exclusions: [
+              { reason: 'excluded_duplicate', count: 2 },
+              { reason: 'excluded_no_rate', count: 1 },
+            ],
+          })}
+        />,
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      const message = confirmSpy.mock.calls[0][0]
+      expect(message).toContain('3 articles')
+      expect(message).toContain('Duplicate URL (2)')
+      expect(message).toContain('No price set by the publisher (1)')
+      expect(message).toContain('$2.50')
+    })
+
+    it('leaves exclusions out of the confirmation when there are none', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      render(<ExportDetail initialAcquisition={makeAcq({ exclusions: [] })} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      expect(confirmSpy.mock.calls[0][0]).not.toMatch(/won.t be included/i)
+      expect(confirmSpy.mock.calls[0][0]).toContain('$2.50')
+    })
+
+    it('only authorizes when the exclusions are already acknowledged', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        jsonResponse(200, makeAcq({ status: 'authorized' })),
+      )
+      render(<ExportDetail initialAcquisition={acknowledged} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      await screen.findByText('Buying and delivering articles…')
+      expect(posted()).toEqual(['/api/exports/acq-1/authorize'])
+    })
+
+    it('sends nothing when the confirmation is dismissed', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(false)
+      render(<ExportDetail initialAcquisition={makeAcq()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      expect(global.fetch).not.toHaveBeenCalled()
+    })
+
+    it('does not authorize when the acknowledgement fails', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(global.fetch).mockResolvedValueOnce(
+        jsonResponse(409, { type: 'quote_not_ready', error: 'x' }),
+      )
+      render(<ExportDetail initialAcquisition={makeAcq()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/not ready yet/i)
+      expect(posted()).toEqual(['/api/exports/acq-1/acknowledge'])
+    })
+
+    it('still offers approval when authorizing fails after the acknowledgement', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(global.fetch)
+        .mockResolvedValueOnce(jsonResponse(200, acknowledged))
+        .mockResolvedValueOnce(jsonResponse(409, { type: 'daily_spend_cap_reached', error: 'x' }))
+      render(<ExportDetail initialAcquisition={makeAcq()} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/daily spend cap/i)
+      expect(screen.getByRole('button', { name: 'Approve & place hold' })).toBeEnabled()
+    })
   })
 
   it('offers re-quote instead of approval when the quote expired', () => {
@@ -115,7 +215,7 @@ describe('ExportDetail', () => {
       quote: { ...makeAcq().quote, expires_at: PAST, exclusions_acknowledged_at: PAST },
     })
     render(<ExportDetail initialAcquisition={acq} />)
-    expect(screen.getByText(/\(expired\)/)).toBeInTheDocument()
+    expect(screen.getByText('This quote has expired')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Re-quote' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
   })
@@ -150,9 +250,10 @@ describe('ExportDetail', () => {
     [{ type: 'run_not_started', error: 'x' }, /safe to try again/i],
     [{ error: 'Something specific' }, /something specific/i],
   ])('explains refusal %o', async (body, message) => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(global.fetch).mockResolvedValueOnce(jsonResponse(409, body))
     render(<ExportDetail initialAcquisition={makeAcq()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Acknowledge exclusions' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
   })
 
@@ -160,9 +261,10 @@ describe('ExportDetail', () => {
     vi.mocked(global.fetch)
       .mockResolvedValueOnce(jsonResponse(422, { type: 'invalid_acquisition_state', error: 'x' }))
       .mockResolvedValueOnce(jsonResponse(200, makeAcq({ status: 'cancelled' })))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<ExportDetail initialAcquisition={makeAcq()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Acknowledge exclusions' }))
-    expect(await screen.findByText('cancelled')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument()
     expect(global.fetch).toHaveBeenLastCalledWith('/api/exports/acq-1')
   })
 
@@ -174,14 +276,15 @@ describe('ExportDetail', () => {
     render(<ExportDetail initialAcquisition={makeAcq()} />)
     await userEvent.click(screen.getByRole('button', { name: 'Cancel export' }))
     expect(global.fetch).toHaveBeenCalledWith('/api/exports/acq-1/cancel', { method: 'POST' })
-    expect(await screen.findByText('cancelled')).toBeInTheDocument()
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cancel export' })).not.toBeInTheDocument()
   })
 
   it('shows a network error for an action', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(global.fetch).mockRejectedValueOnce(new Error('offline'))
     render(<ExportDetail initialAcquisition={makeAcq()} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Acknowledge exclusions' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve & place hold' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/network error/i)
   })
 
