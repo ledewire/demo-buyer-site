@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
@@ -16,6 +16,43 @@ interface WorksFilters {
   from: string
   to: string
   pageKind: PageKindFilter
+}
+
+/** No date range and every page kind: what the browser opens on. */
+const NO_FILTERS: WorksFilters = { from: '', to: '', pageKind: '' }
+
+/** A page of works, or the message to show the Buyer when it couldn't be loaded. */
+type PageResult = { page: PublicationWorkListResponse } | { error: string }
+
+/** Fetches one page of a publication's works. Never throws: a failure comes back as its message. */
+async function requestPage(
+  publicationId: string,
+  filters: WorksFilters,
+  cursor?: string,
+  signal?: AbortSignal,
+): Promise<PageResult> {
+  const qs = new URLSearchParams()
+  if (filters.from) qs.set('from', filters.from)
+  if (filters.to) qs.set('to', filters.to)
+  if (filters.pageKind) qs.set('page_kind', filters.pageKind)
+  if (cursor) qs.set('cursor', cursor)
+  const query = qs.toString()
+  try {
+    const res = await fetch(
+      `/api/publications/${encodeURIComponent(publicationId)}/works${query ? `?${query}` : ''}`,
+      { signal },
+    )
+    const data = await res.json()
+    if (res.ok) return { page: data as PublicationWorkListResponse }
+    return {
+      error:
+        res.status === 429
+          ? 'Too many requests — wait a moment and try again.'
+          : (data.error ?? 'Failed to load articles'),
+    }
+  } catch {
+    return { error: 'Network error — please try again' }
+  }
 }
 
 interface Props {
@@ -36,50 +73,46 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   )
   // The filters the loaded results came from — "Load more" must reuse them even
   // if the inputs have since been edited.
-  const [loadedFilters, setLoadedFilters] = useState<WorksFilters>({
-    from: '',
-    to: '',
-    pageKind: '',
-  })
+  const [loadedFilters, setLoadedFilters] = useState<WorksFilters>(NO_FILTERS)
   const [filter, setFilter] = useState('')
-  const [loading, setLoading] = useState(false)
+  // True from the start: the first page loads on open.
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  /** Puts a loaded page (or its failure) on screen; returns whether it loaded. */
+  function showResult(result: PageResult, filters: WorksFilters, cursor?: string): boolean {
+    setLoading(false)
+    if ('error' in result) {
+      setError(result.error)
+      return false
+    }
+    const { page } = result
+    setWorks((prev) => (cursor && prev ? [...prev, ...page.works] : page.works))
+    setNextCursor(page.next_cursor)
+    setDateFilter(page.date_filter)
+    setLoadedFilters(filters)
+    return true
+  }
 
   /** Loads a page of works; resolves to whether it loaded. */
   async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
     setError(null)
     setLoading(true)
-    try {
-      const qs = new URLSearchParams()
-      if (filters.from) qs.set('from', filters.from)
-      if (filters.to) qs.set('to', filters.to)
-      if (filters.pageKind) qs.set('page_kind', filters.pageKind)
-      if (cursor) qs.set('cursor', cursor)
-      const res = await fetch(
-        `/api/publications/${encodeURIComponent(publicationId)}/works?${qs.toString()}`,
-      )
-      const data = await res.json()
-      if (!res.ok) {
-        setError(
-          res.status === 429
-            ? 'Too many requests — wait a moment and try again.'
-            : (data.error ?? 'Failed to load articles'),
-        )
-        return false
-      }
-      const page = data as PublicationWorkListResponse
-      setWorks((prev) => (cursor && prev ? [...prev, ...page.works] : page.works))
-      setNextCursor(page.next_cursor)
-      setDateFilter(page.date_filter)
-      setLoadedFilters(filters)
-      return true
-    } catch {
-      setError('Network error — please try again')
-      return false
-    } finally {
-      setLoading(false)
-    }
+    return showResult(await requestPage(publicationId, filters, cursor), filters, cursor)
   }
+
+  // Opens on the first page with no filters, so the Buyer sees articles straight away;
+  // `loading` starts true for it. The cleanup drops the answer if the browser unmounts (or
+  // Strict Mode remounts it) before it is in. The page remounts per publication, so a new
+  // `publicationId` never meets the old one's rows.
+  const showFirstPage = useEffectEvent((result: PageResult) => showResult(result, NO_FILTERS))
+  useEffect(() => {
+    const controller = new AbortController()
+    requestPage(publicationId, NO_FILTERS, undefined, controller.signal).then((result) => {
+      if (!controller.signal.aborted) showFirstPage(result)
+    })
+    return () => controller.abort()
+  }, [publicationId])
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault()
@@ -163,7 +196,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           disabled={loading}
           className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
         >
-          {loading && !works ? 'Searching…' : 'Find articles'}
+          Find articles
         </button>
       </form>
 
@@ -173,6 +206,12 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-sm px-3 py-2"
         >
           {error}
+        </p>
+      )}
+
+      {loading && !works && (
+        <p role="status" className="text-sm text-gray-500 py-8 text-center">
+          Loading articles…
         </p>
       )}
 
