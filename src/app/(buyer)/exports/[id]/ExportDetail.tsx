@@ -23,15 +23,6 @@ const EXCLUSION_LABELS: Record<Exclusion['reason'], string> = {
   excluded_not_sold_in_bulk: 'SEC filing (sold one at a time, not in bulk)',
 }
 
-const STATUS_CLASSES: Record<AcquisitionResponse['status'], string> = {
-  quoted: 'text-blue-700 bg-blue-50',
-  authorized: 'text-indigo-700 bg-indigo-50',
-  acquiring: 'text-yellow-700 bg-yellow-50',
-  settled: 'text-green-700 bg-green-50',
-  cancelled: 'text-gray-600 bg-gray-100',
-  failed: 'text-red-700 bg-red-50',
-}
-
 interface ApiError {
   error?: string
   type?: string
@@ -71,6 +62,37 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`
 }
 
+/** A count with its noun: "1 article", "3 articles". */
+function countOf(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+function exclusionLabel(ex: Exclusion): string {
+  return EXCLUSION_LABELS[ex.reason] ?? ex.reason
+}
+
+/** Where the export stands, in the Buyer's words. `expired` is judged by the caller. */
+function describeStatus(acq: AcquisitionResponse, expired: boolean): string {
+  switch (acq.status) {
+    case 'authorized':
+    case 'acquiring':
+      return 'Buying and delivering articles…'
+    case 'settled':
+      return 'Done'
+    case 'cancelled':
+      return 'Cancelled'
+    case 'failed':
+      return 'This export failed'
+  }
+  if (acq.quote_state === 'pending') return 'Pricing your selection…'
+  if (acq.quote_state === 'failed') return 'Pricing failed'
+  if (expired) return 'This quote has expired'
+  const { expires_at } = acq.quote
+  return expires_at
+    ? `Ready to approve · quote expires ${new Date(expires_at).toLocaleString()}`
+    : 'Ready to approve'
+}
+
 export default function ExportDetail({ initialAcquisition }: Props) {
   const [acq, setAcq] = useState(initialAcquisition)
   const [busy, setBusy] = useState<Action | null>(null)
@@ -101,20 +123,31 @@ export default function ExportDetail({ initialAcquisition }: Props) {
     return () => clearTimeout(timer)
   }, [acq, refresh])
 
-  async function run(action: Action) {
-    setError(null)
-    setBusy(action)
+  /** Sends one step and shows its answer; resolves to whether it went through. */
+  async function send(action: Action): Promise<boolean> {
     try {
       const res = await fetch(`${exportUrl}/${action}`, { method: 'POST' })
       const data = await res.json()
       if (res.ok) {
         setAcq(data)
-      } else {
-        setError(describeError(data))
-        if (data.type === 'invalid_acquisition_state') await refresh()
+        return true
       }
+      setError(describeError(data))
+      if (data.type === 'invalid_acquisition_state') await refresh()
     } catch {
       setError('Network error — please try again')
+    }
+    return false
+  }
+
+  /** Sends the steps in order, stopping at the first refused; the last names the busy button. */
+  async function run(...steps: [Action, ...Action[]]) {
+    setError(null)
+    setBusy(steps[steps.length - 1])
+    try {
+      for (const step of steps) {
+        if (!(await send(step))) break
+      }
     } finally {
       setBusy(null)
       setCheckedAt(Date.now())
@@ -128,22 +161,36 @@ export default function ExportDetail({ initialAcquisition }: Props) {
   const acknowledged = !!quote.exclusions_acknowledged_at
   const maximumHold = formatCents(quote.maximum_chargeable_total_cents)
 
-  const canAcknowledge = isQuoted && quoteReady && !expired && !acknowledged
-  const canAuthorize = isQuoted && quoteReady && !expired && acknowledged
+  const excludedCount = acq.exclusions.reduce((sum, ex) => sum + ex.count, 0)
+  const canAuthorize = isQuoted && quoteReady && !expired
   const canRequote = isQuoted && (expired || acq.quote_state === 'failed')
   const canCancel = isQuoted || acq.status === 'authorized' || acq.status === 'acquiring'
   const runOver = acq.status === 'settled' || acq.status === 'failed' || acq.status === 'cancelled'
+  // A hold is on offer (an approvable quote) or in place (a running export). Otherwise — an
+  // expired quote, or a run that captured or released it — the figure is only what was quoted.
+  const holdInPlay = canAuthorize || acq.status === 'authorized' || acq.status === 'acquiring'
   const showCorpus = acq.status === 'settled' || (runOver && acq.delivery.delivered > 0)
+
+  // Approving is one decision for the Buyer. The API still takes the acknowledgement as its
+  // own step (ledewire/api ADR 2026-08-24 §3), so the confirmation names what is excluded
+  // and confirming sends it first — unless this quote's exclusions are already acknowledged.
+  function approve() {
+    const excluded =
+      excludedCount > 0
+        ? `${countOf(excludedCount, 'article')} won't be included: ${acq.exclusions
+            .map((ex) => `${exclusionLabel(ex)} (${ex.count})`)
+            .join(', ')}.\n\n`
+        : ''
+    const message = `Approve this export?\n\n${excluded}Up to ${maximumHold} will be held from your wallet; only what is delivered is charged.`
+    if (!confirm(message)) return
+    if (acknowledged) run('authorize')
+    else run('acknowledge', 'authorize')
+  }
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
-        <span
-          className={`text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_CLASSES[acq.status]}`}
-        >
-          {acq.status}
-        </span>
-        <span className="text-xs text-gray-500">Quote: {acq.quote_state}</span>
+        <p className="text-sm font-medium text-gray-900">{describeStatus(acq, expired)}</p>
         {acq.poll_after_seconds !== undefined && (
           <span className="text-xs text-gray-500" aria-live="polite">
             Updating…
@@ -163,80 +210,48 @@ export default function ExportDetail({ initialAcquisition }: Props) {
         </p>
       )}
 
-      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <Stat label="Articles submitted" value={String(acq.submitted_work_count)} />
-        <Stat label="Articles priced" value={String(acq.work_count)} />
-        <Stat label="Publications" value={String(acq.publication_count)} />
-        <Stat label="Created" value={formatDate(acq.created_at)} />
-      </dl>
+      <p className="text-sm text-gray-600">
+        {acq.submitted_work_count} requested · {acq.work_count} priced ·{' '}
+        {countOf(acq.publication_count, 'publication')} · created {formatDate(acq.created_at)}
+      </p>
 
-      <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-900">Quote</h2>
-        {acq.quote_state === 'pending' ? (
-          <p className="text-sm text-gray-500">Pricing your Selection…</p>
-        ) : acq.quote_state === 'failed' ? (
-          <p className="text-sm text-red-600">Pricing failed. Re-quote to try again.</p>
-        ) : (
-          <dl className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
-            <QuoteRow label="Firm price" value={formatMicros(quote.firm_micros)} />
-            <QuoteRow label="Estimated price" value={formatMicros(quote.estimated_micros)} />
-            <QuoteRow label="Maximum hold" value={maximumHold} />
-            <QuoteRow
-              label="Expires"
-              value={
-                quote.expires_at
-                  ? `${new Date(quote.expires_at).toLocaleString()}${expired ? ' (expired)' : ''}`
-                  : '—'
-              }
-            />
-          </dl>
-        )}
-      </section>
+      {quoteReady && (
+        <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-1">
+          <h2 className="sr-only">Quote</h2>
+          <p className="text-2xl font-semibold text-gray-900">
+            {holdInPlay ? `Up to ${maximumHold} held` : `Quoted at up to ${maximumHold}`}
+          </p>
+          <p className="text-sm text-gray-600">
+            {formatMicros(quote.firm_micros)} at firm prices +{' '}
+            {formatMicros(quote.estimated_micros)} at estimated prices
+          </p>
+          <p className="text-xs text-gray-500">Only delivered articles are charged.</p>
+        </section>
+      )}
 
-      <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-900">Exclusions</h2>
-        {acq.exclusions.length === 0 ? (
-          <p className="text-sm text-gray-500">No articles were excluded.</p>
-        ) : (
+      {excludedCount > 0 && (
+        <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-gray-900">
+            {countOf(excludedCount, 'article')} won&apos;t be included
+          </h2>
           <table className="min-w-full text-sm">
             <tbody className="divide-y divide-gray-100">
               {acq.exclusions.map((ex) => (
                 <tr key={ex.reason}>
-                  <td className="py-2 text-gray-800">{EXCLUSION_LABELS[ex.reason] ?? ex.reason}</td>
+                  <td className="py-2 text-gray-800">{exclusionLabel(ex)}</td>
                   <td className="py-2 text-right font-medium text-gray-800">{ex.count}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        )}
-        {acknowledged && (
-          <p className="text-xs text-gray-500">
-            Acknowledged {new Date(quote.exclusions_acknowledged_at!).toLocaleString()}
-          </p>
-        )}
-      </section>
+        </section>
+      )}
 
-      {(canAcknowledge || canAuthorize || canRequote || canCancel) && (
-        <div className="flex flex-wrap gap-3">
-          {canAcknowledge && (
-            <button
-              onClick={() => run('acknowledge')}
-              disabled={busy !== null}
-              className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {busy === 'acknowledge' ? 'Acknowledging…' : 'Acknowledge exclusions'}
-            </button>
-          )}
+      {(canAuthorize || canRequote || canCancel) && (
+        <div className="flex flex-wrap items-center gap-4">
           {canAuthorize && (
             <button
-              onClick={() => {
-                if (
-                  confirm(
-                    `Approve this export? Up to ${maximumHold} will be held from your wallet; only what is delivered is charged.`,
-                  )
-                )
-                  run('authorize')
-              }}
+              onClick={approve}
               disabled={busy !== null}
               className="px-4 py-2 rounded-md text-sm font-medium text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
             >
@@ -247,7 +262,7 @@ export default function ExportDetail({ initialAcquisition }: Props) {
             <button
               onClick={() => run('requote')}
               disabled={busy !== null}
-              className="px-4 py-2 rounded-md text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50"
+              className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
             >
               {busy === 'requote' ? 'Re-quoting…' : 'Re-quote'}
             </button>
@@ -261,7 +276,7 @@ export default function ExportDetail({ initialAcquisition }: Props) {
                 if (confirm(message)) run('cancel')
               }}
               disabled={busy !== null}
-              className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+              className="text-sm font-medium text-gray-600 underline hover:text-gray-900 disabled:opacity-50"
             >
               {busy === 'cancel' ? 'Cancelling…' : 'Cancel export'}
             </button>
@@ -273,10 +288,10 @@ export default function ExportDetail({ initialAcquisition }: Props) {
         <section className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
           <h2 className="text-sm font-semibold text-gray-900">Delivery</h2>
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
-            <QuoteRow label="Purchased" value={String(acq.delivery.purchased)} />
-            <QuoteRow label="Delivered" value={String(acq.delivery.delivered)} />
-            <QuoteRow label="Undelivered" value={String(acq.delivery.undelivered)} />
-            <QuoteRow label="Outstanding" value={String(acq.delivery.outstanding)} />
+            <DeliveryCount label="Purchased" value={String(acq.delivery.purchased)} />
+            <DeliveryCount label="Delivered" value={String(acq.delivery.delivered)} />
+            <DeliveryCount label="Undelivered" value={String(acq.delivery.undelivered)} />
+            <DeliveryCount label="Outstanding" value={String(acq.delivery.outstanding)} />
           </dl>
         </section>
       )}
@@ -377,16 +392,7 @@ function CorpusPanel({ exportUrl }: { exportUrl: string }) {
   )
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="bg-white rounded-lg border border-gray-200 p-4">
-      <dt className="text-xs text-gray-500">{label}</dt>
-      <dd className="text-lg font-semibold text-gray-900">{value}</dd>
-    </div>
-  )
-}
-
-function QuoteRow({ label, value }: { label: string; value: string }) {
+function DeliveryCount({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-xs text-gray-500">{label}</dt>
