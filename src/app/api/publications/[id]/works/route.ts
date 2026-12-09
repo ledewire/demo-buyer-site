@@ -9,7 +9,8 @@ interface Params {
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const PAGE_LIMIT = 200
+// The API's maximum. It rate-limits each works request, so bigger pages mean fewer refusals.
+const PAGE_LIMIT = 1000
 
 export async function GET(request: NextRequest, { params }: Params) {
   const authResult = await requireAuthForRoute()
