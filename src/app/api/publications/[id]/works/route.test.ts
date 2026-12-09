@@ -44,7 +44,7 @@ describe('GET /api/publications/[id]/works', () => {
       from: '2026-01-01',
       to: '2026-01-31',
       cursor: 'abc',
-      limit: 200,
+      limit: 1000,
     })
   })
 
@@ -72,7 +72,7 @@ describe('GET /api/publications/[id]/works', () => {
       from: undefined,
       to: undefined,
       cursor: undefined,
-      limit: 200,
+      limit: 1000,
     })
   })
 
@@ -83,8 +83,11 @@ describe('GET /api/publications/[id]/works', () => {
   })
 
   it('surfaces rate limiting as 429', async () => {
-    mockListWorks.mockRejectedValue(new LedewireError('slow down', 429))
+    mockListWorks.mockRejectedValue(
+      new LedewireError('slow down', 429, undefined, undefined, undefined, 35),
+    )
     const res = await call()
     expect(res.status).toBe(429)
+    expect(res.headers.get('Retry-After')).toBe('35')
   })
 })

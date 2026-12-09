@@ -295,6 +295,26 @@ describe('WorksBrowser', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 
+  it('keeps the loaded works when loading more is rate limited, and can load more again', async () => {
+    await renderBrowser({
+      first: page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
+    })
+    mockFetchOnce(429, { error: 'slow down' })
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
+    expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+
+    mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
+    expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(requested().slice(-2)).toEqual([
+      '/api/publications/pub-1/works?cursor=c2',
+      '/api/publications/pub-1/works?cursor=c2',
+    ])
+  })
+
   it('notes when the date range is unsupported', async () => {
     await renderBrowser()
     mockFetchOnce(200, page([], { date_filter: 'unsupported' }))
