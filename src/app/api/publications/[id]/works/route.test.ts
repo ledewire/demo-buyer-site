@@ -5,6 +5,14 @@ const mockListWorks = vi.fn()
 
 vi.mock('@/lib/route-auth', () => ({ requireAuthForRoute: vi.fn() }))
 vi.mock('@/lib/ledewire', () => ({ createBuyerClient: vi.fn() }))
+vi.mock('@/lib/config', () => ({ config: { ledewireBaseUrl: 'https://api.example' } }))
+vi.mock('@/lib/session', () => ({
+  getSession: async () => ({
+    accessToken: 'buyer-token',
+    refreshToken: 'refresh',
+    expiresAt: Date.now() + 60 * 60 * 1000,
+  }),
+}))
 
 import { GET } from './route'
 import { LedewireError } from '@ledewire/node'
@@ -89,5 +97,25 @@ describe('GET /api/publications/[id]/works', () => {
     const res = await call()
     expect(res.status).toBe(429)
     expect(res.headers.get('Retry-After')).toBe('35')
+  })
+
+  // Unsigned requests share one small rate limit between every customer. Runs the real SDK
+  // client, so it fails if an upgrade stops signing the request.
+  it("lists works with the Buyer's token", async () => {
+    const actual = await vi.importActual<typeof import('@/lib/ledewire')>('@/lib/ledewire')
+    vi.mocked(createBuyerClient).mockImplementation(actual.createBuyerClient)
+    const fetchMock = vi.fn(async () => Response.json({ works: [], next_cursor: null }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await call()
+    vi.unstubAllGlobals()
+
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      'https://api.example/v1/publications/pub-1/works?limit=1000',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer buyer-token' }),
+      }),
+    )
   })
 })
