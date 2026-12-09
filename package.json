@@ -21,7 +21,7 @@
     "audit:security": "npm audit --audit-level=high"
   },
   "dependencies": {
-    "@ledewire/node": "^0.18.0",
+    "@ledewire/node": "^0.18.1",
     "@stripe/react-stripe-js": "^7.1.0",
     "@stripe/stripe-js": "^10.4.0",
     "iron-session": "^9.1.1",
