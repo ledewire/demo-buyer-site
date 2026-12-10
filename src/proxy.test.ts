@@ -54,17 +54,26 @@ describe('proxy', () => {
     expect(res.headers.get('x-middleware-set-cookie')).toContain('lw_buyer_session=renewed')
   })
 
-  it('sends a buyer whose session has ended to sign-in, and clears their cookie', async () => {
-    vi.mocked(renewSession).mockImplementation(async (_request, response) => {
-      response.cookies.set('lw_buyer_session', '', { maxAge: 0 })
-      return 'ended'
-    })
+  it('sends a buyer whose session has ended to sign-in, and leaves their cookie alone', async () => {
+    vi.mocked(renewSession).mockResolvedValue('ended')
 
     const res = await visit('/wallet', SIGNED_IN)
 
     const location = new URL(res.headers.get('location') ?? '')
     expect(location.pathname).toBe('/login')
     expect(location.searchParams.get('from')).toBe('/wallet')
-    expect(res.headers.get('set-cookie')).toMatch(/lw_buyer_session=;.*Max-Age=0/)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('offers a retry, and keeps the cookie, when the session cannot be renewed just now', async () => {
+    vi.mocked(renewSession).mockResolvedValue('unavailable')
+
+    const res = await visit('/wallet', SIGNED_IN)
+
+    expect(res.status).toBe(503)
+    expect(res.headers.get('retry-after')).toBe('5')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('set-cookie')).toBeNull()
+    expect(await res.text()).toContain('try again')
   })
 })

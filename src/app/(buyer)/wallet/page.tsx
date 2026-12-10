@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { getCompanyMembership } from '@/lib/company'
 import { AuthError, LedewireError } from '@ledewire/node'
 import type { CompanyMembership } from '@ledewire/node'
@@ -28,7 +28,7 @@ export default async function WalletPage() {
 }
 
 async function renderPersonalWallet() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [balance, transactionList] = await Promise.all([
     client.wallet.balance(),
     client.wallet.transactions(),
@@ -67,7 +67,7 @@ async function renderPersonalWallet() {
  * fund the wallet and track top-ups on the Company Wallet page (/company/wallet).
  */
 async function renderCompanyWallet(membership: CompanyMembership) {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const isAdmin = membership.role === 'admin'
   const [balance, recent] = await Promise.all([
     client.wallet.balance(),

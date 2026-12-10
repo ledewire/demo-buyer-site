@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { AuthError, LedewireError, RateLimitError } from '@ledewire/node'
 import type { ContentSearchResponse } from '@ledewire/node'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { parseSearchFilters, retryAfterSeconds } from '@/lib/search'
 import ExportSelectionSummary from '@/components/ExportSelectionSummary'
 import ContentSearch from './ContentSearch'
@@ -23,7 +23,7 @@ async function searchFirstPage(q: string, maxPrice: string): Promise<FirstPage> 
   if (!filters) return { kind: 'none' }
   if ('error' in filters) return { kind: 'error', error: filters.error }
   try {
-    const client = await createBuyerClient()
+    const client = await createPageClient()
     return { kind: 'page', page: await client.content.search(filters) }
   } catch (err) {
     if (err instanceof AuthError) redirect('/login')

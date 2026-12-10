@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { getCompanyTotals } from '@/lib/company-activity'
@@ -23,7 +23,7 @@ const INPUT = 'mt-1 block rounded-md border-gray-300 shadow-xs text-sm'
 const LABEL = 'block text-sm font-medium text-gray-700'
 
 async function loadCompanyPurchases(filters: Filters, page: number) {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const spendFilters = { member: filters.member, from: filters.from, to: filters.to }
   const [purchases, spend, members, totals] = await Promise.all([
     client.company.purchases.list({ ...filters, page, per_page: PER_PAGE }),

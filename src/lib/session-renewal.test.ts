@@ -53,8 +53,7 @@ describe('renewSession', () => {
   it.each([
     ['expired', -5 * MINUTE],
     ['about to expire', 30 * SECOND],
-    // The SDK refreshes at a minute; a page must not reach that while it renders.
-    ['nearly at the point where the SDK would refresh it', 61 * SECOND],
+    ['just inside two minutes from expiring', 119 * SECOND],
   ])('saves a renewed session when the token is %s', async (_label, msLeft) => {
     const { outcome, saved } = await renew(msLeft)
 
@@ -75,7 +74,7 @@ describe('renewSession', () => {
   })
 
   it('leaves a token with time left alone', async () => {
-    const { outcome, saved } = await renew(3 * MINUTE)
+    const { outcome, saved } = await renew(121 * SECOND)
 
     expect(outcome).toBe('active')
     expect(fetchMock).not.toHaveBeenCalled()
@@ -83,14 +82,14 @@ describe('renewSession', () => {
   })
 
   it.each([401, 400, 422])(
-    'ends the session when the API rejects the token (%i)',
+    'ends the session when the API rejects the token (%i), and leaves the cookie alone',
     async (status) => {
       fetchMock.mockResolvedValue(Response.json({}, { status }))
 
       const { outcome, saved } = await renew(-MINUTE)
 
       expect(outcome).toBe('ended')
-      expect(saved).toMatchObject({ value: '', maxAge: 0 })
+      expect(saved).toBeUndefined()
     },
   )
 
@@ -99,7 +98,7 @@ describe('renewSession', () => {
 
     const { outcome, saved } = await renew(-MINUTE)
 
-    expect(outcome).toBe('active')
+    expect(outcome).toBe('unavailable')
     expect(saved).toBeUndefined()
   })
 
@@ -112,8 +111,17 @@ describe('renewSession', () => {
 
     const { outcome, saved } = await renew(-MINUTE)
 
-    expect(outcome).toBe('active')
+    expect(outcome).toBe('unavailable')
     expect(saved).toBeUndefined()
+  })
+
+  it.each([
+    [11, 'active'],
+    [9, 'unavailable'],
+  ])('lets a page use an unrenewed token with %is left: %s', async (seconds, expected) => {
+    fetchMock.mockResolvedValue(Response.json({}, { status: 503 }))
+
+    expect((await renew(seconds * SECOND)).outcome).toBe(expected)
   })
 
   it('gives up on an API that does not answer', async () => {

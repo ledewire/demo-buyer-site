@@ -11,11 +11,31 @@ export async function proxy(request: NextRequest) {
   if (!request.cookies.has('lw_buyer_session')) return redirectToLogin(request)
 
   const response = NextResponse.next()
-  if ((await renewSession(request, response)) === 'active') return response
+  const outcome = await renewSession(request, response)
+  if (outcome === 'ended') return redirectToLogin(request)
+  if (outcome === 'unavailable') return unavailable()
+  return response
+}
 
-  const redirect = redirectToLogin(request)
-  response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie))
-  return redirect
+/** A page to reload, shown when the Buyer's session can't be renewed just now. */
+function unavailable() {
+  const html = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Temporarily unavailable</title>
+<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 20vh auto; padding: 0 1rem">
+<h1>We can’t load this page right now</h1>
+<p>You’re still signed in. Wait a moment, then <a href="">try again</a>.</p>
+`
+  return new NextResponse(html, {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Retry-After': '5',
+    },
+  })
 }
 
 function redirectToLogin(request: NextRequest) {

@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 
   try {
     // A Company's members spend from the Company wallet only.
-    if (await getCompanyMembership()) {
+    if (await getCompanyMembership(createBuyerClient)) {
       return NextResponse.json(
         { error: 'Company members cannot fund a personal wallet' },
         { status: 403 },

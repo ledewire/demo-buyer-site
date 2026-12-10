@@ -1,5 +1,5 @@
 /**
- * Shared mock for createBuyerClient().
+ * Shared mock for createBuyerClient() and createPageClient().
  *
  * Usage in test files:
  *   vi.mock('@/lib/ledewire', () => import('@/__mocks__/ledewire-client'))
@@ -23,3 +23,5 @@ export const mockAcquisitions = mockClient.acquisitions
 export const mockContent = mockClient.content
 
 export const createBuyerClient = vi.fn().mockResolvedValue(mockClient)
+/** Pages' client: the same mock, so a test sets up one client whichever the code uses. */
+export const createPageClient = createBuyerClient

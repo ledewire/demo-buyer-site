@@ -75,10 +75,10 @@ src/
 ├── lib/
 │   ├── auth.ts          # requireAuth() — Server Component auth guard (redirects)
 │   ├── route-auth.ts    # requireAuthForRoute() — Route Handler auth guard (401)
-│   ├── ledewire.ts      # createBuyerClient() — session-backed @ledewire/node client
+│   ├── ledewire.ts      # createBuyerClient() for routes, createPageClient() for pages
 │   ├── session.ts       # iron-session setup and SessionData type
 │   └── config.ts        # Validated environment config
-├── proxy.ts             # Next proxy (was middleware): cookie presence check on buyer routes
+├── proxy.ts             # Next proxy (was middleware): renews the session on buyer routes
 └── __mocks__/
     └── ledewire-client.ts  # Shared Vitest mock for @ledewire/node
 ```
@@ -87,11 +87,11 @@ src/
 
 Two layers of auth protection run in parallel:
 
-- **Proxy** (`proxy.ts`, formerly middleware) — fast cookie-presence check; redirects to `/login` before any page renders. Covers all buyer route groups.
+- **Proxy** (`proxy.ts`, formerly middleware) — renews an access token that is about to expire, and redirects to `/login` when there is no session or it can't be renewed, before any page renders. Covers all buyer route groups.
 - **Server-side guard** (`requireAuth`) — full session validation inside Server Components; handles token expiry by redirecting to `/login`.
 - **Route Handler guard** (`requireAuthForRoute`) — same validation for API routes; returns `401 JSON` instead of redirecting.
 
-Tokens are stored in an encrypted `httpOnly` cookie via [iron-session](https://github.com/vvo/iron-session) and automatically refreshed by `@ledewire/node`'s token storage interface.
+Tokens are stored in an encrypted `httpOnly` cookie via [iron-session](https://github.com/vvo/iron-session) and refreshed by the proxy for pages, which can't write cookies, and by `@ledewire/node`'s token storage interface for Route Handlers.
 
 ## Scripts
 

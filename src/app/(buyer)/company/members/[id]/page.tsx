@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import Link from 'next/link'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { getMemberSpend } from '@/lib/company-activity'
@@ -18,7 +18,7 @@ import PaymentKeyManager from '@/components/PaymentKeyManager'
 
 const PER_PAGE = 25
 
-type BuyerClient = Awaited<ReturnType<typeof createBuyerClient>>
+type BuyerClient = Awaited<ReturnType<typeof createPageClient>>
 
 /**
  * A machine member's Buyer, MCP and Payment keys, with the Machine user id their routes take, or
@@ -56,7 +56,7 @@ function SpendTile({ label, cents }: { label: string; cents: number }) {
 }
 
 async function loadMember(id: string, page: number) {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const members = await client.company.members.list()
   const member = members.data.find((m) => m.id === id)
   // No open membership matches this member.

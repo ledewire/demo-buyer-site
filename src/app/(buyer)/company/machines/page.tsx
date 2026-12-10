@@ -1,5 +1,5 @@
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { getCompanyActivity } from '@/lib/company-activity'
@@ -8,7 +8,7 @@ import NotInCompany from '../NotInCompany'
 import MachinesManager from './MachinesManager'
 
 async function loadMachines() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const members = await client.company.members.list()
   const machines = members.data.filter((m) => m.kind === 'machine')
   const activity = await getCompanyActivity(machines.map((m) => m.id))
