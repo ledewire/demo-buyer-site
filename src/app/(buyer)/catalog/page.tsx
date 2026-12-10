@@ -2,7 +2,7 @@ import Link from 'next/link'
 import type { TopicSlug } from '@ledewire/node'
 import { requireAuth } from '@/lib/auth'
 import { formatDate } from '@/lib/format'
-import { createBuyerClient, type BuyerClient } from '@/lib/ledewire'
+import { createPageClient, type BuyerClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { TOPIC_SLUGS, topicLabel } from '@/lib/work-labels'
 import ExportSelectionSummary from '@/components/ExportSelectionSummary'
@@ -43,7 +43,7 @@ async function loadTopicOptions(client: BuyerClient) {
 }
 
 async function loadCatalog({ q, licensableOnly, topic }: CatalogFilters, page: number) {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [{ data: publications, pagination, unclassified_count }, topicOptions] = await Promise.all([
     // `bulk_licensable: false` would mean non-licensable only, so leave it unset unless filtering.
     client.publications.list({

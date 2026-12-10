@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { listItems } from '@/lib/list-items'
@@ -18,7 +18,7 @@ interface ExportRow {
 }
 
 async function loadExports() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [transactions, membership] = await Promise.all([
     client.wallet.transactions(),
     getCompanyMembership(),

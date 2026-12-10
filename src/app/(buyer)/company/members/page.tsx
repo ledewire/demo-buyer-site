@@ -1,5 +1,5 @@
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { getCompanyActivity } from '@/lib/company-activity'
@@ -8,7 +8,7 @@ import NotInCompany from '../NotInCompany'
 import PeopleManager from './PeopleManager'
 
 async function loadPeople() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [members, invitations] = await Promise.all([
     client.company.members.list(),
     client.company.invitations.list(),

@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
 import { formatDate } from '@/lib/format'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import ExportSelectionSummary from '@/components/ExportSelectionSummary'
 import { AuthError, LedewireError, NotFoundError } from '@ledewire/node'
 import type { Publication } from '@ledewire/node'
@@ -18,7 +18,7 @@ export default async function PublicationPage({ params }: Props) {
 
   let publication: Publication | undefined
   try {
-    const client = await createBuyerClient()
+    const client = await createPageClient()
     publication = await client.publications.get(id)
   } catch (err) {
     if (err instanceof AuthError) redirect('/login')

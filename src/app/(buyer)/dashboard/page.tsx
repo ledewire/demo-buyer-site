@@ -1,12 +1,12 @@
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { formatCents } from '@/lib/format'
 import { listItems } from '@/lib/list-items'
 import { refusedInvitationNotice } from '@/lib/invitations'
 
 async function loadDashboard() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [balance, purchaseList] = await Promise.all([
     client.wallet.balance(),
     client.purchases.list(),

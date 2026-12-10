@@ -63,6 +63,8 @@ describe('POST /api/wallet/payment-session', () => {
     const res = await POST(makeRequest({ amount_cents: 1000, currency: 'usd' }))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual(session)
+    // Not the default, pages' client: that one can't refresh the session.
+    expect(getCompanyMembership).toHaveBeenCalledWith(createBuyerClient)
     expect(mockCreatePaymentSession).toHaveBeenCalledWith({ amount_cents: 1000, currency: 'usd' })
   })
 

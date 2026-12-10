@@ -9,7 +9,8 @@ export interface SessionData {
   expiresAt?: number
 }
 
-function buildOptions(): SessionOptions {
+/** How the session cookie is sealed and written, wherever it is opened. */
+export function sessionOptions(): SessionOptions {
   return {
     password: config.sessionSecret,
     cookieName: 'lw_buyer_session',
@@ -23,5 +24,5 @@ function buildOptions(): SessionOptions {
 }
 
 export const getSession = cache(async () => {
-  return getIronSession<SessionData>(await cookies(), buildOptions())
+  return getIronSession<SessionData>(await cookies(), sessionOptions())
 })

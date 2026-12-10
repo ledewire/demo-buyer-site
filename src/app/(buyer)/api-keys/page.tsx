@@ -1,6 +1,6 @@
 import { requireAuth } from '@/lib/auth'
 import { config } from '@/lib/config'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { toMcpKeyRow } from '@/lib/mcp-keys'
 import { renderFetchError } from '@/lib/page-errors'
 import ApiKeysManager from './ApiKeysManager'
@@ -9,7 +9,7 @@ import SpendCapControl from './SpendCapControl'
 import PaymentKeyManager from '@/components/PaymentKeyManager'
 
 async function loadApiKeys() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [keys, mcpKeys, spendCap, paymentKeys] = await Promise.all([
     client.user.apiKeys.list(),
     client.user.mcpKeys.list(),
