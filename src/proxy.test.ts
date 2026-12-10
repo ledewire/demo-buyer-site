@@ -1,6 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { renewSession } from '@/lib/session-renewal'
 import { config, proxy } from './proxy'
+
+vi.mock('@/lib/session-renewal', () => ({ renewSession: vi.fn() }))
+
+const SIGNED_IN = 'lw_buyer_session=x'
 
 function visit(path: string, cookie?: string) {
   return proxy(
@@ -9,23 +14,57 @@ function visit(path: string, cookie?: string) {
 }
 
 describe('proxy', () => {
-  it('sends a signed-out buyer to sign-in from a protected page', () => {
-    const res = visit('/company/members')
+  beforeEach(() => {
+    vi.mocked(renewSession).mockReset().mockResolvedValue('active')
+  })
+
+  it('sends a signed-out buyer to sign-in from a protected page', async () => {
+    const res = await visit('/company/members')
     expect(res.status).toBe(307)
     const location = new URL(res.headers.get('location') ?? '')
     expect(location.pathname).toBe('/login')
     expect(location.searchParams.get('from')).toBe('/company/members')
+    expect(renewSession).not.toHaveBeenCalled()
   })
 
   it('guards Search: the matcher runs the proxy on /search', () => {
     expect(config.matcher).toContain('/search/:path*')
   })
 
-  it('lets a signed-in buyer through', () => {
-    expect(visit('/company/members', 'lw_buyer_session=x').headers.get('location')).toBeNull()
+  it('lets a signed-in buyer through', async () => {
+    expect((await visit('/company/members', SIGNED_IN)).headers.get('location')).toBeNull()
   })
 
-  it('lets a signed-out invitee reach the invitation link, which carries its token to sign-in', () => {
-    expect(visit('/company/invitations/accept?token=T').headers.get('location')).toBeNull()
+  it('lets a signed-out invitee reach the invitation link, which carries its token to sign-in', async () => {
+    const res = await visit('/company/invitations/accept?token=T')
+    expect(res.headers.get('location')).toBeNull()
+  })
+
+  it('sends a renewed session to the page and to the browser', async () => {
+    vi.mocked(renewSession).mockImplementation(async (_request, response) => {
+      response.cookies.set('lw_buyer_session', 'renewed')
+      return 'active'
+    })
+
+    const res = await visit('/wallet', SIGNED_IN)
+
+    expect(res.headers.get('location')).toBeNull()
+    expect(res.headers.get('set-cookie')).toContain('lw_buyer_session=renewed')
+    // How Next hands a cookie set here to the page being rendered.
+    expect(res.headers.get('x-middleware-set-cookie')).toContain('lw_buyer_session=renewed')
+  })
+
+  it('sends a buyer whose session has ended to sign-in, and clears their cookie', async () => {
+    vi.mocked(renewSession).mockImplementation(async (_request, response) => {
+      response.cookies.set('lw_buyer_session', '', { maxAge: 0 })
+      return 'ended'
+    })
+
+    const res = await visit('/wallet', SIGNED_IN)
+
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/login')
+    expect(location.searchParams.get('from')).toBe('/wallet')
+    expect(res.headers.get('set-cookie')).toMatch(/lw_buyer_session=;.*Max-Age=0/)
   })
 })
