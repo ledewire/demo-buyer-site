@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import {
+  pickInvitationTokens,
+  withInvitationTokens,
+  type InvitationTokens,
+} from '@/lib/invitations'
 import { renewSession } from '@/lib/session-renewal'
 
 // The existing account's invitation link. Reachable signed out: it carries the
@@ -12,7 +17,7 @@ export async function proxy(request: NextRequest) {
 
   const response = NextResponse.next()
   const outcome = await renewSession(request, response)
-  if (outcome === 'ended') return redirectToLogin(request)
+  if (outcome === 'ended') return redirectToLogin(request, joinToken(request))
   if (outcome === 'unavailable') return unavailable()
   return response
 }
@@ -26,7 +31,7 @@ function unavailable() {
 <title>Temporarily unavailable</title>
 <body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 20vh auto; padding: 0 1rem">
 <h1>We can’t load this page right now</h1>
-<p>You’re still signed in. Wait a moment, then <a href="">try again</a>.</p>
+<p>You’re still signed in. Wait a moment, then <a href="">try again</a>. If that doesn’t help, <a href="/login">sign in again</a>.</p>
 `
   return new NextResponse(html, {
     status: 503,
@@ -38,8 +43,14 @@ function unavailable() {
   })
 }
 
-function redirectToLogin(request: NextRequest) {
-  const loginUrl = new URL('/login', request.url)
+/** The invitation token a link to `/join` carries. */
+function joinToken({ nextUrl }: NextRequest): InvitationTokens {
+  if (nextUrl.pathname !== '/join') return {}
+  return pickInvitationTokens({ company_invitation_token: nextUrl.searchParams.get('token') })
+}
+
+function redirectToLogin(request: NextRequest, invitation: InvitationTokens = {}) {
+  const loginUrl = new URL(withInvitationTokens('/login', invitation), request.url)
   loginUrl.searchParams.set('from', request.nextUrl.pathname)
   return NextResponse.redirect(loginUrl)
 }

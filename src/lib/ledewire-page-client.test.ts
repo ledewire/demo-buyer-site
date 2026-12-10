@@ -57,11 +57,14 @@ describe('createPageClient', () => {
   })
 
   it('is the client every page uses', () => {
-    const pages = globSync('src/app/**/{page,layout}.tsx')
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- paths come from the glob above
-    const onRouteClient = pages.filter((p) => readFileSync(p, 'utf8').includes('createBuyerClient'))
+    // `lib/company*` fetch for pages.
+    const files = globSync(['src/app/**/{page,layout}.tsx', 'src/lib/company*.ts'])
+    const onRouteClient = files.filter((file) =>
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- from the glob above
+      /import .*createBuyerClient/.test(readFileSync(file, 'utf8')),
+    )
 
-    expect(pages.length).toBeGreaterThan(0)
+    expect(files).toContain('src/lib/company.ts')
     expect(onRouteClient).toEqual([])
   })
 })

@@ -73,6 +73,37 @@ describe('renewSession', () => {
     expect(saved).toMatchObject({ httpOnly: true, secure: true, sameSite: 'strict' })
   })
 
+  // The API's refresh tokens work once, then for 60 seconds more (ledewire/api#2060).
+  it('renews for every one of several requests at once', async () => {
+    let current = 'refresh'
+    let replaced: string | undefined
+    let count = 0
+    fetchMock.mockImplementation(async (_url, init) => {
+      const { refresh_token } = JSON.parse(String(init?.body))
+      if (refresh_token === current) {
+        replaced = current
+        current = `refresh-${++count}`
+      } else if (refresh_token !== replaced) {
+        return Response.json({}, { status: 401 })
+      }
+      return Response.json({
+        access_token: 'new',
+        refresh_token: current,
+        expires_at: '2026-12-10T12:30:00Z',
+      })
+    })
+
+    const renewals = await Promise.all(Array.from({ length: 5 }, () => renew(-MINUTE)))
+
+    for (const { outcome, saved } of renewals) {
+      expect(outcome).toBe('active')
+      // Whichever response reaches the browser last, it holds the token that still works.
+      expect(await unsealData(saved?.value ?? '', { password: SECRET })).toMatchObject({
+        refreshToken: 'refresh-1',
+      })
+    }
+  })
+
   it('leaves a token with time left alone', async () => {
     const { outcome, saved } = await renew(121 * SECOND)
 

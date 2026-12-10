@@ -8,14 +8,17 @@ import { config } from './config'
  * for a Route Handler. A page uses {@link createPageClient}.
  *
  * Tokens are persisted back into the httpOnly session cookie automatically
- * on every background refresh, preventing token loss across requests.
+ * on every background refresh, preventing token loss across requests. A refresh
+ * that fails ends the session for this request only and leaves the cookie alone:
+ * the failure may be temporary, or another request may have just saved a new one.
  */
 export async function createBuyerClient() {
   const session = await getSession()
+  let ended = false
 
   const storage: TokenStorage = {
     async getTokens(): Promise<StoredTokens | null> {
-      if (!session.accessToken) return null
+      if (ended || !session.accessToken) return null
       return {
         accessToken: session.accessToken,
         refreshToken: session.refreshToken ?? '',
@@ -29,13 +32,7 @@ export async function createBuyerClient() {
       await session.save()
     },
     async clearTokens(): Promise<void> {
-      try {
-        session.destroy()
-      } catch {
-        // destroy() empties the session before writing the cookie, so a read-only cookie
-        // store (a Server Component) still leaves this request signed out. Writing the
-        // fields back here would make a later save() on this request-cached session throw.
-      }
+      ended = true
     },
   }
 

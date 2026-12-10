@@ -87,7 +87,7 @@ src/
 
 Two layers of auth protection run in parallel:
 
-- **Proxy** (`proxy.ts`, formerly middleware) — renews an access token that is about to expire, and redirects to `/login` when there is no session or it can't be renewed, before any page renders. Covers all buyer route groups.
+- **Proxy** (`proxy.ts`, formerly middleware) — renews an access token that is about to expire before any page renders. Redirects to `/login` when there is no session or the API rejects the refresh token, and answers 503 with a retry link when an expired token can't be renewed just now. Covers all buyer route groups.
 - **Server-side guard** (`requireAuth`) — full session validation inside Server Components; handles token expiry by redirecting to `/login`.
 - **Route Handler guard** (`requireAuthForRoute`) — same validation for API routes; returns `401 JSON` instead of redirecting.
 
