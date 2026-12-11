@@ -1,5 +1,5 @@
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { AuthError, LedewireError } from '@ledewire/node'
 import Link from 'next/link'
@@ -8,7 +8,7 @@ import { listItems } from '@/lib/list-items'
 import PurchasesList from './PurchasesList'
 
 async function loadPurchases() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [purchases, membership, paymentKeys] = await Promise.all([
     client.purchases.list().then(listItems),
     getCompanyMembership(),

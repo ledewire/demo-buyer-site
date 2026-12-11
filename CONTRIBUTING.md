@@ -103,8 +103,11 @@ await expect(CompanyMembersPage()).rejects.toThrow('NEXT_REDIRECT') // a redirec
 ## Adding a new buyer page
 
 1. Create `src/app/(buyer)/<page>/page.tsx`
-2. Call `await requireAuth()` at the top — this handles token expiry
-3. Fetch inside a `try` and render after it, never inside it (`react-hooks/error-boundaries`):
+2. Add a new top-level section to the `matcher` in `src/proxy.ts`, which renews the access token before
+   the page renders
+3. Call `await requireAuth()` at the top, and reach the API through `createPageClient()`. A page can't
+   save a refreshed token, so never use `createBuyerClient()`, which is for Route Handlers
+4. Fetch inside a `try` and render after it, never inside it (`react-hooks/error-boundaries`):
    put the API calls in a page-local `async function load…()`, and in the `catch` return
    `renderFetchError(err)` from `@/lib/page-errors`. That redirects on `AuthError`, renders the
    message on `LedewireError` and rethrows anything else. `src/app/(buyer)/api-keys/page.tsx` is

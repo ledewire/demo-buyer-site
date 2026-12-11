@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { AuthError, LedewireError, NotFoundError } from '@ledewire/node'
 import ExportDetail from './ExportDetail'
 
@@ -15,7 +15,7 @@ export default async function ExportPage({ params }: Props) {
 
   let acquisition
   try {
-    const client = await createBuyerClient()
+    const client = await createPageClient()
     acquisition = await client.acquisitions.get(id)
   } catch (err) {
     if (err instanceof NotFoundError) notFound()

@@ -1,5 +1,5 @@
 import { requireAuth } from '@/lib/auth'
-import { createBuyerClient } from '@/lib/ledewire'
+import { createPageClient } from '@/lib/ledewire'
 import { renderFetchError } from '@/lib/page-errors'
 import { getCompanyMembership } from '@/lib/company'
 import { AuthError, LedewireError } from '@ledewire/node'
@@ -10,7 +10,7 @@ import PendingTopUps from './PendingTopUps'
 import WalletFund from '../../wallet/WalletFund'
 
 async function loadCompanyWallet() {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const [wallet, topUps] = await Promise.all([
     client.company.wallet.get().catch(nullOnApiError),
     client.company.wallet.listPendingTopUps(),

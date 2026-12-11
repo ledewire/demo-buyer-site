@@ -4,17 +4,21 @@ import { getSession } from './session'
 import { config } from './config'
 
 /**
- * Creates a @ledewire/node client authenticated via the stored buyer session.
+ * Creates a @ledewire/node client authenticated via the stored buyer session,
+ * for a Route Handler. A page uses {@link createPageClient}.
  *
  * Tokens are persisted back into the httpOnly session cookie automatically
- * on every background refresh, preventing token loss across requests.
+ * on every background refresh, preventing token loss across requests. A refresh
+ * that fails ends the session for this request only and leaves the cookie alone:
+ * the failure may be temporary, or another request may have just saved a new one.
  */
 export async function createBuyerClient() {
   const session = await getSession()
+  let ended = false
 
   const storage: TokenStorage = {
     async getTokens(): Promise<StoredTokens | null> {
-      if (!session.accessToken) return null
+      if (ended || !session.accessToken) return null
       return {
         accessToken: session.accessToken,
         refreshToken: session.refreshToken ?? '',
@@ -28,13 +32,35 @@ export async function createBuyerClient() {
       await session.save()
     },
     async clearTokens(): Promise<void> {
-      try {
-        session.destroy()
-      } catch {
-        // destroy() empties the session before writing the cookie, so a read-only cookie
-        // store (a Server Component) still leaves this request signed out. Writing the
-        // fields back here would make a later save() on this request-cached session throw.
-      }
+      ended = true
+    },
+  }
+
+  return createClient({ baseUrl: config.ledewireBaseUrl, storage })
+}
+
+/**
+ * Creates a @ledewire/node client authenticated via the stored buyer session,
+ * for a page (a Server Component). It never refreshes the access token: a page
+ * can't save the new one, so `proxy.ts` renews it before the page renders.
+ *
+ * The SDK has no switch for that, so this tells it the token doesn't expire and
+ * holds no refresh token. After a 401 it tries to refresh with none, the API
+ * refuses, and the call throws the same `AuthError` as any ended session.
+ */
+export async function createPageClient() {
+  const { accessToken } = await getSession()
+  let tokens: StoredTokens | null = accessToken
+    ? { accessToken, refreshToken: '', expiresAt: Infinity }
+    : null
+
+  const storage: TokenStorage = {
+    getTokens: async () => tokens,
+    setTokens: async (next) => {
+      tokens = next
+    },
+    clearTokens: async () => {
+      tokens = null
     },
   }
 

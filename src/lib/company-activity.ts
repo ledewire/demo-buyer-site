@@ -1,5 +1,5 @@
 import type { CompanyPurchaseList, CompanySpendList } from '@ledewire/node'
-import { createBuyerClient } from './ledewire'
+import { createPageClient } from './ledewire'
 
 /**
  * An inclusive range of `YYYY-MM-DD` days, as the Company report filters take it.
@@ -59,7 +59,7 @@ export function activityWindows(timeZone: string, now: Date): ActivityWindows {
  * admin's own spend window timezone.
  */
 async function companyWindows(now: Date) {
-  const client = await createBuyerClient()
+  const client = await createPageClient()
   const { spend_window_timezone } = await client.user.spendCap.get()
   return { client, windows: activityWindows(spend_window_timezone, now) }
 }
