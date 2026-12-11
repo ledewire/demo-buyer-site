@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { StrictMode } from 'react'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PublicationWork } from '@ledewire/node'
 import WorksBrowser from './WorksBrowser'
@@ -407,6 +407,9 @@ describe('WorksBrowser', () => {
       return () => resolve({ ok: true, status: 200, json: async () => body } as Response)
     }
 
+    /** Gives anything still running the time to send its next requests. */
+    const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
+
     const stop = () => userEvent.click(screen.getByRole('button', { name: 'Stop' }))
 
     const FIRST = { first: page([work('1')], { next_cursor: 'c2' }) }
@@ -502,11 +505,14 @@ describe('WorksBrowser', () => {
       await purchaseAll()
       await screen.findByText(/2 articles found so far/)
       await stop()
+      mockQuote()
       answer()
+      await settle()
       expect(screen.queryByText(/found so far/)).not.toBeInTheDocument()
       const { signal } = vi.mocked(global.fetch).mock.lastCall![1]!
       expect(signal!.aborted).toBe(true)
       expect(exported()).toEqual([])
+      vi.mocked(global.fetch).mockReset()
 
       // The new text applies to everything gathered so far.
       await userEvent.type(screen.getByLabelText('Filter by URL'), 'news')
@@ -514,8 +520,7 @@ describe('WorksBrowser', () => {
       mockQuote()
       await purchaseAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
-      expect(requested().slice(2)).toEqual([
-        '/api/publications/pub-1/works?cursor=c3',
+      expect(requested()).toEqual([
         '/api/publications/pub-1/works?cursor=c3',
         '/api/purchases/matches',
         '/api/exports',
@@ -564,8 +569,9 @@ describe('WorksBrowser', () => {
       await purchaseAll()
       unmount()
       expect(vi.mocked(global.fetch).mock.lastCall![1]!.signal!.aborted).toBe(true)
+      mockQuote()
       answer()
-      await new Promise((r) => setTimeout(r, 0))
+      await settle()
       expect(exported()).toEqual([])
     })
 
@@ -588,7 +594,10 @@ describe('WorksBrowser', () => {
       mockFetchOnce(429, { error: 'slow down' })
       await purchaseAll()
       expect(await screen.findByText(/waiting 60 seconds/i)).toBeInTheDocument()
+      mockFetchOnce(200, page([work('2')]))
+      mockQuote()
       await stop()
+      await settle()
       expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
       expect(exported()).toEqual([])
     })
@@ -608,6 +617,30 @@ describe('WorksBrowser', () => {
       expect(requested().at(-3)).toBe('/api/publications/pub-1/works?cursor=c3')
       expect(exported()).toEqual([['https://a.example/1', 'https://a.example/2']])
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('stays locked once the quote is in, while the export opens', async () => {
+      await renderBrowser({ first: page([work('1')]) })
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      await settle()
+      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+    })
+
+    it('starts over after the page kind changes', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(502, { error: 'Catalog unavailable' })
+      await purchaseAll()
+      await screen.findByRole('alert')
+      mockFetchOnce(200, page([work('media')]))
+      await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Media')
+      await screen.findByText('https://a.example/media')
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(exported()).toEqual([['https://a.example/media']])
     })
 
     it('stays on the list with the reason when the quote is refused', async () => {
@@ -632,22 +665,55 @@ describe('WorksBrowser', () => {
       expect(asked()[0]).toMatch(
         /already bought 1 of these articles\. You will be charged again for it/,
       )
-      await waitFor(() => expect(exported()).toHaveLength(quotes))
+      await settle()
+      expect(exported()).toHaveLength(quotes)
       if (answer) expect(exported()[0]).toHaveLength(2)
       else expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
     })
 
-    it('asks before continuing when it could not check for earlier purchases', async () => {
-      const { asked } = mockConfirm(false)
+    it.each([
+      ['the check fails', 500, { error: 'boom' }],
+      ['the check answers without a count', 200, {}],
+    ])('asks before continuing when %s', async (_label, status, body) => {
+      const { confirm, asked } = mockConfirm(false)
       await renderBrowser({ first: page([work('1')]) })
-      mockFetchOnce(500, { error: 'boom' })
+      mockFetchOnce(status, body)
       await purchaseAll()
       await waitFor(() => expect(asked()[0]).toMatch(/couldn't check/))
+      await settle()
+      expect(exported()).toEqual([])
+
+      confirm.mockReturnValue(true)
+      mockFetchOnce(status, body)
+      mockFetchOnce(201, { id: 'acq-1' })
+      await purchaseAll()
+      await waitFor(() => expect(exported()).toEqual([['https://a.example/1']]))
+    })
+
+    it('mentions missing dates when nothing matches', async () => {
+      await renderBrowser({
+        first: page([], { date_filter: 'unsupported', next_cursor: 'c2' }),
+      })
+      mockFetchOnce(200, page([]))
+      await purchaseAll()
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(/No articles match/)
+      expect(alert).toHaveTextContent(/without modification dates/)
+    })
+
+    it('asks for no quote when the Buyer declines the first 10,000', async () => {
+      const { asked } = mockConfirm(false)
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page(Array.from({ length: 10_000 }, (_, i) => work(`many/${i}`))))
+      mockFetchOnce(200, { count: 0 })
+      await purchaseAll()
+      await waitFor(() => expect(asked()[0]).toMatch(/only the first 10,000/i))
+      await settle()
       expect(exported()).toEqual([])
     })
 
     it('asks when a page loaded earlier could not be searched by date', async () => {
-      const { asked } = mockConfirm(false)
+      const { confirm, asked } = mockConfirm(false)
       await renderBrowser({
         first: page([], { date_filter: 'unsupported', next_cursor: 'c2' }),
       })
@@ -658,7 +724,13 @@ describe('WorksBrowser', () => {
       mockFetchOnce(200, { count: 0 })
       await purchaseAll()
       await waitFor(() => expect(asked()[0]).toMatch(/without modification dates/))
+      await settle()
       expect(exported()).toEqual([])
+
+      confirm.mockReturnValue(true)
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(exported()[0]).toHaveLength(2))
     })
 
     it('stops past 10,000 articles and asks once, with every warning', async () => {

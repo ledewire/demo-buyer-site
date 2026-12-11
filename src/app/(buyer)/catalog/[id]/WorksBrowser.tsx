@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
-import { formatDate } from '@/lib/format'
+import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
 import { usePurchaseAll, type PurchaseStep } from './use-purchase-all'
@@ -99,7 +99,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setError(null)
     purchase.run(
       {
-        count: pagesLoaded,
+        pagesRead: pagesLoaded,
         urls: (works ?? []).map((w) => w.url),
         cursor: nextCursor,
         undated,
@@ -345,12 +345,12 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   )
 }
 
-/** What a purchase of all results is doing. It can be stopped until it asks for the quote. */
+/** What a purchase of all results is doing. It can be stopped while it gathers. */
 function PurchaseProgress({ step, onStop }: { step: PurchaseStep; onStop: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-3 text-sm text-indigo-900">
       <p role="status">
-        {step.name === 'quoting' ? 'Requesting a quote…' : gatheringMessage(step)}
+        {step.name === 'quoting' ? 'Preparing your quote…' : gatheringMessage(step)}
       </p>
       {step.name === 'gathering' && (
         <button
@@ -366,7 +366,7 @@ function PurchaseProgress({ step, onStop }: { step: PurchaseStep; onStop: () => 
 }
 
 function gatheringMessage({ found, waitSeconds }: Extract<PurchaseStep, { name: 'gathering' }>) {
-  const count = `${found.toLocaleString('en-US')} ${found === 1 ? 'article' : 'articles'} found so far`
+  const count = `${formatCount(found)} ${found === 1 ? 'article' : 'articles'} found so far`
   if (waitSeconds === undefined) return `Gathering articles… ${count}.`
   return `${count}. Too many requests — waiting ${waitSeconds} ${waitSeconds === 1 ? 'second' : 'seconds'} to continue.`
 }

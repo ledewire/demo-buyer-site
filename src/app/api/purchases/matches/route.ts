@@ -8,7 +8,8 @@ import { isWebUrl } from '@/lib/web-url'
 
 /**
  * What identifies the work at a URL: its host and path. The API treats addresses that differ
- * only in `www.`, the query string or the fragment as one work.
+ * only in `www.`, the query string or the fragment as one work; whether it is http or https
+ * doesn't matter here either.
  */
 function workKey(url: string): string {
   const { host, pathname } = new URL(url)
@@ -16,7 +17,7 @@ function workKey(url: string): string {
 }
 
 /**
- * How many of the given article URLs the Buyer has already bought. Only the count goes to the
+ * How many of the works at the given URLs the Buyer has already bought. Only the count goes to the
  * browser: the purchase history it is read from is unpaginated and can be very large.
  */
 export async function POST(request: NextRequest) {
@@ -28,13 +29,14 @@ export async function POST(request: NextRequest) {
 
   try {
     const client = await createBuyerClient()
+    const asked = new Set(body.urls.map(workKey))
     const bought = new Set<string>()
     for (const { status, content } of listItems(await client.purchases.list())) {
       if (status === 'completed' && isWebUrl(content.resource_url)) {
         bought.add(workKey(content.resource_url))
       }
     }
-    return NextResponse.json({ count: body.urls.filter((url) => bought.has(workKey(url))).length })
+    return NextResponse.json({ count: asked.intersection(bought).size })
   } catch (err) {
     return ledewireErrorResponse(err, 'purchases matches POST')
   }

@@ -46,6 +46,7 @@ describe('POST /api/purchases/matches', () => {
     ['a leading www.', 'https://www.a.example/1'],
     ['the query string', 'https://a.example/1?utm=x'],
     ['the fragment', 'https://a.example/1#top'],
+    ['http or https', 'http://a.example/1'],
   ])('ignores %s when matching', async (_label, url) => {
     bought([url])
     expect(await (await post({ urls: ['https://a.example/1'] })).json()).toEqual({ count: 1 })
@@ -61,6 +62,12 @@ describe('POST /api/purchases/matches', () => {
       expect(await (await post({ urls: ['https://a.example/1'] })).json()).toEqual({ count: 0 })
     },
   )
+
+  it('counts a work once, however many of its addresses are given', async () => {
+    bought(['https://a.example/1'])
+    const res = await post({ urls: ['https://a.example/1', 'https://www.a.example/1?x=y'] })
+    expect(await res.json()).toEqual({ count: 1 })
+  })
 
   it('returns 401 when not authenticated', async () => {
     vi.mocked(requireAuthForRoute).mockResolvedValue(

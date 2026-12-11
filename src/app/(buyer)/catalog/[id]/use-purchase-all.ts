@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MAX_EXPORT_URLS } from '@/lib/export-urls'
+import { formatCount } from '@/lib/format'
 import { requestPage, urlMatches, type WorksFilters } from './works-pages'
 
 /** Part of a result set: what the pages read so far held, and where the next one starts. */
 export interface ResultPages {
-  /** How many pages have been read. */
-  count: number
+  pagesRead: number
   urls: string[]
   /** The next page's cursor; null when every page has been read. */
   cursor: string | null
@@ -22,7 +22,8 @@ export type PurchaseStep =
   /** Every article is in hand; checking for earlier purchases, then requesting the quote. */
   | { name: 'quoting' }
 
-const number = (n: number) => n.toLocaleString('en-US')
+const UNDATED_WARNING =
+  "Articles without modification dates can't be included in a date range, so some may be missing."
 
 /** POSTs article URLs; resolves to the answer's body, or the message to show when it failed. */
 async function postUrls(
@@ -58,12 +59,12 @@ function wait(seconds: number, signal: AbortSignal): Promise<void> {
 /** What the Buyer should know about earlier purchases of `urls`, or null when there are none. */
 async function earlierPurchaseWarning(urls: string[], signal: AbortSignal): Promise<string | null> {
   const checked = await postUrls('/api/purchases/matches', urls, signal)
-  if ('error' in checked) {
+  const bought = 'data' in checked ? checked.data.count : undefined
+  if (typeof bought !== 'number') {
     return "We couldn't check whether you have already bought any of these articles. Any you have will be charged again."
   }
-  const bought = Number(checked.data.count)
   if (bought === 0) return null
-  return `You have already bought ${number(bought)} of these articles. You will be charged again for ${bought === 1 ? 'it' : 'them'}.`
+  return `You have already bought ${formatCount(bought)} of these articles. You will be charged again for ${bought === 1 ? 'it' : 'them'}.`
 }
 
 /**
@@ -124,7 +125,7 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
         if (urlMatches(url, urlFilter)) matching.push(url)
       }
       pages = {
-        count: pages.count + 1,
+        pagesRead: pages.pagesRead + 1,
         urls: [...urls],
         cursor: page.next_cursor,
         undated: pages.undated || page.date_filter === 'unsupported',
@@ -134,39 +135,47 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
     return matching
   }
 
-  /** Gathers, warns and requests the quote; opens its export unless `signal` aborts first. */
+  /**
+   * Gathers, warns and requests the quote; opens its export unless `signal` aborts first.
+   * Resolves to whether it opened one.
+   */
   async function purchase(
     start: ResultPages,
     filters: WorksFilters,
     urlFilter: string,
     signal: AbortSignal,
-  ) {
+  ): Promise<boolean> {
     const matching = await gather(start, filters, urlFilter, signal)
-    if (!matching) return
-    if (matching.length === 0) return onError('No articles match, so there is nothing to purchase.')
+    if (!matching) return false
+    const undated = gathered.current?.undated
+    if (matching.length === 0) {
+      const nothing = 'No articles match, so there is nothing to purchase.'
+      onError(undated ? `${nothing} ${UNDATED_WARNING}` : nothing)
+      return false
+    }
 
     setStep({ name: 'quoting' })
     const urls = matching.slice(0, MAX_EXPORT_URLS)
-    const max = number(MAX_EXPORT_URLS)
+    const max = formatCount(MAX_EXPORT_URLS)
     const warnings: string[] = []
     if (matching.length > MAX_EXPORT_URLS) {
       warnings.push(`More than ${max} articles match. Only the first ${max} can be bought at once.`)
     }
-    if (gathered.current?.undated) {
-      warnings.push(
-        "Articles without modification dates can't be included in a date range, so some may be missing.",
-      )
-    }
+    if (undated) warnings.push(UNDATED_WARNING)
     const earlier = await earlierPurchaseWarning(urls, signal)
-    if (signal.aborted) return
+    if (signal.aborted) return false
     if (earlier) warnings.push(earlier)
-    const question = `Request a quote for ${number(urls.length)} ${urls.length === 1 ? 'article' : 'articles'}?`
-    if (warnings.length > 0 && !window.confirm([...warnings, question].join('\n\n'))) return
+    const question = `Request a quote for ${formatCount(urls.length)} ${urls.length === 1 ? 'article' : 'articles'}?`
+    if (warnings.length > 0 && !window.confirm([...warnings, question].join('\n\n'))) return false
 
     const quote = await postUrls('/api/exports', urls)
-    if (signal.aborted) return
-    if ('error' in quote) return onError(quote.error)
+    if (signal.aborted) return false
+    if ('error' in quote) {
+      onError(quote.error)
+      return false
+    }
     router.push(`/exports/${encodeURIComponent(String(quote.data.id))}`)
+    return true
   }
 
   /** Buys the result set whose first pages are `loaded`, keeping URLs that contain `urlFilter`. */
@@ -175,10 +184,11 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
     running.current = controller
     // The list can have loaded past where gathering stopped, or the other way round.
     const kept = gathered.current
-    const start = kept && kept.count > loaded.count ? kept : loaded
+    const start = kept && kept.pagesRead > loaded.pagesRead ? kept : loaded
     gathered.current = start
-    await purchase(start, filters, urlFilter, controller.signal)
-    if (!controller.signal.aborted) setStep(null)
+    const opened = await purchase(start, filters, urlFilter, controller.signal)
+    // While the export opens, stay busy: a second press would request a second quote.
+    if (!opened && !controller.signal.aborted) setStep(null)
   }
 
   return { step, run, stop, discard }

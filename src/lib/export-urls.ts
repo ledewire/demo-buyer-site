@@ -18,7 +18,7 @@ export async function readExportUrls(
   const { urls } = (body ?? {}) as { urls?: unknown }
   if (!Array.isArray(urls) || urls.length === 0) return { error: 'urls must be a non-empty array' }
   if (urls.length > MAX_EXPORT_URLS) {
-    return { error: `A Selection may hold at most ${MAX_EXPORT_URLS} URLs` }
+    return { error: `An export may hold at most ${MAX_EXPORT_URLS} URLs` }
   }
   if (!urls.every(isWebUrl)) return { error: 'Every URL must be an http(s) URL' }
   return { urls }

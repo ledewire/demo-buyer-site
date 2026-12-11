@@ -11,6 +11,11 @@ export function formatMicros(micros: number): string {
   return `$${(micros / 1_000_000).toFixed(4)}`
 }
 
+/** Formats a whole number with thousands separators, e.g. 10000 → "10,000". */
+export function formatCount(n: number): string {
+  return n.toLocaleString('en-US')
+}
+
 /** Formats an ISO timestamp as a locale date, or an em dash when absent. */
 export function formatDate(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleDateString() : '—'
