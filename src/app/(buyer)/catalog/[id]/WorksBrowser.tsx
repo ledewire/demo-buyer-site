@@ -5,55 +5,19 @@ import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
 import { formatDate } from '@/lib/format'
-import { PAGE_KIND_LABELS, type PageKind } from '@/lib/work-labels'
+import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
-
-/** A Page kind to keep, or `''` for every kind. */
-type PageKindFilter = PageKind | ''
-
-/** The filters a page of works was loaded with; "Load more" must send the same ones. */
-interface WorksFilters {
-  from: string
-  to: string
-  pageKind: PageKindFilter
-}
+import { usePurchaseAll, type PurchaseStep } from './use-purchase-all'
+import {
+  requestPage,
+  urlMatches,
+  type PageKindFilter,
+  type PageResult,
+  type WorksFilters,
+} from './works-pages'
 
 /** No date range and every page kind: what the browser opens on. */
 const NO_FILTERS: WorksFilters = { from: '', to: '', pageKind: '' }
-
-/** A page of works, or the message to show the Buyer when it couldn't be loaded. */
-type PageResult = { page: PublicationWorkListResponse } | { error: string }
-
-/** Fetches one page of a publication's works. Never throws: a failure comes back as its message. */
-async function requestPage(
-  publicationId: string,
-  filters: WorksFilters,
-  cursor?: string,
-  signal?: AbortSignal,
-): Promise<PageResult> {
-  const qs = new URLSearchParams()
-  if (filters.from) qs.set('from', filters.from)
-  if (filters.to) qs.set('to', filters.to)
-  if (filters.pageKind) qs.set('page_kind', filters.pageKind)
-  if (cursor) qs.set('cursor', cursor)
-  const query = qs.toString()
-  try {
-    const res = await fetch(
-      `/api/publications/${encodeURIComponent(publicationId)}/works${query ? `?${query}` : ''}`,
-      { signal },
-    )
-    const data = await res.json()
-    if (res.ok) return { page: data as PublicationWorkListResponse }
-    return {
-      error:
-        res.status === 429
-          ? 'Too many requests — wait a moment and try again.'
-          : (data.error ?? 'Failed to load articles'),
-    }
-  } catch {
-    return { error: 'Network error — please try again' }
-  }
-}
 
 interface Props {
   publicationId: string
@@ -77,7 +41,14 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [filter, setFilter] = useState('')
   // True from the start: the first page loads on open.
   const [loading, setLoading] = useState(true)
+  // How many pages of these results are loaded, and whether any of them left articles out for
+  // having no modification dates.
+  const [pagesLoaded, setPagesLoaded] = useState(0)
+  const [undated, setUndated] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const purchase = usePurchaseAll(publicationId, setError)
+  const purchasing = purchase.step !== null
 
   /** Puts a loaded page (or its failure) on screen; returns whether it loaded. */
   function showResult(result: PageResult, filters: WorksFilters, cursor?: string): boolean {
@@ -91,6 +62,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setNextCursor(page.next_cursor)
     setDateFilter(page.date_filter)
     setLoadedFilters(filters)
+    setPagesLoaded((n) => (cursor ? n + 1 : 1))
+    const pageUndated = page.date_filter === 'unsupported'
+    setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
+    // Different results: what was gathered from the old ones doesn't belong to them.
+    if (!cursor) purchase.discard()
     return true
   }
 
@@ -119,6 +95,20 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     load({ from, to, pageKind })
   }
 
+  function handlePurchaseAll() {
+    setError(null)
+    purchase.run(
+      {
+        count: pagesLoaded,
+        urls: (works ?? []).map((w) => w.url),
+        cursor: nextCursor,
+        undated,
+      },
+      loadedFilters,
+      filter,
+    )
+  }
+
   // Once results are showing, a new kind reloads them from the first page (no
   // cursor) over the range they came from. If that fails the rows are still the
   // old kind's, so the select goes back to match them.
@@ -130,8 +120,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   }
 
   const shown = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    return (works ?? []).filter((w) => !q || w.url.toLowerCase().includes(q))
+    return (works ?? []).filter((w) => urlMatches(w.url, filter))
   }, [works, filter])
 
   const toSelected = (w: PublicationWork) => ({ url: w.url, publicationId, publicationName })
@@ -146,58 +135,60 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
         </p>
       )}
 
-      <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3">
-        <div>
-          <label htmlFor="works-from" className="block text-xs font-medium text-gray-600">
-            From
-          </label>
-          <input
-            id="works-from"
-            type="date"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
-          />
-        </div>
-        <div>
-          <label htmlFor="works-to" className="block text-xs font-medium text-gray-600">
-            To
-          </label>
-          <input
-            id="works-to"
-            type="date"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
-          />
-        </div>
-        <div>
-          <label htmlFor="works-page-kind" className="block text-xs font-medium text-gray-600">
-            Page kind
-          </label>
-          <select
-            id="works-page-kind"
-            value={pageKind}
-            // Locked while loading, so a kind change can't race another response.
+      <form onSubmit={handleSearch}>
+        <fieldset disabled={purchasing} className="flex flex-wrap items-end gap-3">
+          <div>
+            <label htmlFor="works-from" className="block text-xs font-medium text-gray-600">
+              From
+            </label>
+            <input
+              id="works-from"
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="works-to" className="block text-xs font-medium text-gray-600">
+              To
+            </label>
+            <input
+              id="works-to"
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="works-page-kind" className="block text-xs font-medium text-gray-600">
+              Page kind
+            </label>
+            <select
+              id="works-page-kind"
+              value={pageKind}
+              // Locked while loading, so a kind change can't race another response.
+              disabled={loading}
+              onChange={(e) => handlePageKindChange(e.target.value as PageKindFilter)}
+              className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
+            >
+              <option value="">All kinds</option>
+              {Object.entries(PAGE_KIND_LABELS).map(([kind, label]) => (
+                <option key={kind} value={kind}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="submit"
             disabled={loading}
-            onChange={(e) => handlePageKindChange(e.target.value as PageKindFilter)}
-            className="mt-1 rounded-md border-gray-300 text-sm shadow-xs"
+            className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
           >
-            <option value="">All kinds</option>
-            {Object.entries(PAGE_KIND_LABELS).map(([kind, label]) => (
-              <option key={kind} value={kind}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          disabled={loading}
-          className="px-4 py-2 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
-        >
-          Find articles
-        </button>
+            Find articles
+          </button>
+        </fieldset>
       </form>
 
       {error && (
@@ -230,6 +221,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
               placeholder="Filter by URL"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
+              disabled={purchasing}
               className="w-full sm:w-72 rounded-md border-gray-300 text-sm shadow-xs"
             />
             <div className="flex items-center gap-4 text-sm">
@@ -244,6 +236,16 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
                   Select all shown
                 </button>
               )}
+              {bulkLicensable && (works.length > 0 || nextCursor) && (
+                <button
+                  type="button"
+                  onClick={handlePurchaseAll}
+                  disabled={loading || purchasing}
+                  className="px-3 py-1 rounded-md font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Purchase all results
+                </button>
+              )}
               {selection.items.length > 0 && (
                 <Link href="/exports/new" className="font-medium text-indigo-600 underline">
                   Review export ({selection.items.length})
@@ -251,6 +253,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
               )}
             </div>
           </div>
+
+          {purchase.step && <PurchaseProgress step={purchase.step} onStop={purchase.stop} />}
 
           {shown.length === 0 ? (
             <p className="text-sm text-gray-500 py-8 text-center">
@@ -329,7 +333,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             <button
               type="button"
               onClick={() => load(loadedFilters, nextCursor)}
-              disabled={loading}
+              disabled={loading || purchasing}
               className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
             >
               {loading ? 'Loading…' : 'Load more'}
@@ -339,4 +343,30 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
       )}
     </div>
   )
+}
+
+/** What a purchase of all results is doing. It can be stopped until it asks for the quote. */
+function PurchaseProgress({ step, onStop }: { step: PurchaseStep; onStop: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-3 text-sm text-indigo-900">
+      <p role="status">
+        {step.name === 'quoting' ? 'Requesting a quote…' : gatheringMessage(step)}
+      </p>
+      {step.name === 'gathering' && (
+        <button
+          type="button"
+          onClick={onStop}
+          className="font-medium text-indigo-700 hover:text-indigo-900 underline"
+        >
+          Stop
+        </button>
+      )}
+    </div>
+  )
+}
+
+function gatheringMessage({ found, waitSeconds }: Extract<PurchaseStep, { name: 'gathering' }>) {
+  const count = `${found.toLocaleString('en-US')} ${found === 1 ? 'article' : 'articles'} found so far`
+  if (waitSeconds === undefined) return `Gathering articles… ${count}.`
+  return `${count}. Too many requests — waiting ${waitSeconds} ${waitSeconds === 1 ? 'second' : 'seconds'} to continue.`
 }

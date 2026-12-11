@@ -5,6 +5,9 @@ import userEvent from '@testing-library/user-event'
 import type { PublicationWork } from '@ledewire/node'
 import WorksBrowser from './WorksBrowser'
 
+const push = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
+
 type WorkFixture = { url: string; last_mod: string | null } & Partial<PublicationWork>
 
 function page(works: WorkFixture[], extra = {}) {
@@ -24,10 +27,11 @@ function page(works: WorkFixture[], extra = {}) {
   }
 }
 
-function mockFetchOnce(status: number, body: object) {
+function mockFetchOnce(status: number, body: object, headers: Record<string, string> = {}) {
   vi.mocked(global.fetch).mockResolvedValueOnce({
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(headers),
     json: async () => body,
   } as Response)
 }
@@ -64,6 +68,7 @@ describe('WorksBrowser', () => {
     vi.restoreAllMocks()
     sessionStorage.clear()
     global.fetch = vi.fn()
+    push.mockReset()
   })
 
   it('lists the first page of works on open, with no filters', async () => {
@@ -353,5 +358,339 @@ describe('WorksBrowser', () => {
     vi.mocked(global.fetch).mockRejectedValueOnce(new Error('offline'))
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/network error/i))
+  })
+
+  describe('purchasing all results', () => {
+    const work = (path: string) => ({ url: `https://a.example/${path}`, last_mod: null })
+    const purchaseAll = () =>
+      userEvent.click(screen.getByRole('button', { name: 'Purchase all results' }))
+
+    /** The URLs each `POST /api/exports` asked for. */
+    const exported = () =>
+      vi
+        .mocked(global.fetch)
+        .mock.calls.filter(([url]) => url === '/api/exports')
+        .map(([, init]) => JSON.parse(init?.body as string).urls)
+
+    /** Answers the purchase-history check, then the quote request. */
+    function mockQuote(alreadyBought = 0) {
+      mockFetchOnce(200, { count: alreadyBought })
+      mockFetchOnce(201, { id: 'acq-1' })
+    }
+
+    it('gathers every page, requests one quote and opens its export', async () => {
+      const confirm = vi.spyOn(window, 'confirm')
+      await renderBrowser({ first: page([work('1')], { next_cursor: 'c2' }) })
+      mockFetchOnce(200, page([], { next_cursor: 'c3' }))
+      mockFetchOnce(200, page([work('1'), work('2')]))
+      mockQuote()
+      await purchaseAll()
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/exports/acq-1'))
+      expect(requested().slice(1)).toEqual([
+        '/api/publications/pub-1/works?cursor=c2',
+        '/api/publications/pub-1/works?cursor=c3',
+        '/api/purchases/matches',
+        '/api/exports',
+      ])
+      expect(exported()).toEqual([['https://a.example/1', 'https://a.example/2']])
+      expect(confirm).not.toHaveBeenCalled()
+      expect(stored()).toEqual([])
+      // Gathered works stay out of the table.
+      expect(screen.queryByText('https://a.example/2')).not.toBeInTheDocument()
+    })
+
+    /** Answers the next request only when the returned function is called. */
+    function mockFetchLater(body: object) {
+      let resolve!: (r: Response) => void
+      vi.mocked(global.fetch).mockReturnValueOnce(new Promise((r) => (resolve = r)))
+      return () => resolve({ ok: true, status: 200, json: async () => body } as Response)
+    }
+
+    const stop = () => userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+
+    const FIRST = { first: page([work('1')], { next_cursor: 'c2' }) }
+
+    /** Spies on the confirmation; every warning in it, as one string. */
+    function mockConfirm(answer: boolean) {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(answer)
+      return { confirm, asked: () => confirm.mock.calls.map(([message]) => message) }
+    }
+
+    it('is offered only where articles can be licensed in bulk and there may be some', async () => {
+      await renderBrowser({ ...FIRST, bulkLicensable: false })
+      expect(screen.queryByRole('button', { name: 'Purchase all results' })).toBeNull()
+    })
+
+    it('is offered on an empty page with more behind it, but not on an empty result', async () => {
+      await renderBrowser({ first: page([], { next_cursor: 'c2' }) })
+      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+      mockFetchOnce(200, page([]))
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      await screen.findByText('No articles found.')
+      expect(screen.queryByRole('button', { name: 'Purchase all results' })).toBeNull()
+    })
+
+    it('uses the filters the rows came from, not unsearched edits to them', async () => {
+      await renderBrowser()
+      await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
+      mockFetchOnce(200, FIRST.first)
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      await screen.findByText('https://a.example/1')
+      await userEvent.clear(screen.getByLabelText('From'))
+      mockFetchOnce(200, page([work('2')]))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(requested()).toContain('/api/publications/pub-1/works?from=2026-01-01&cursor=c2')
+    })
+
+    it('sends only URLs matching "Filter by URL", from every page', async () => {
+      await renderBrowser({
+        first: page([work('sports/1'), work('news/1')], { next_cursor: 'c2' }),
+      })
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'SPORTS')
+      mockFetchOnce(200, page([work('news/2'), work('sports/2')]))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(exported()).toEqual([['https://a.example/sports/1', 'https://a.example/sports/2']])
+    })
+
+    it('says so and asks for no quote when nothing matches', async () => {
+      await renderBrowser(FIRST)
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'zzz')
+      mockFetchOnce(200, page([work('2')]))
+      await purchaseAll()
+      expect(await screen.findByRole('alert')).toHaveTextContent('No articles match')
+      expect(exported()).toEqual([])
+    })
+
+    it('leaves the export Selection as it was', async () => {
+      await renderBrowser({ first: page([work('1'), work('2')]) })
+      await userEvent.click(screen.getByLabelText('Select https://a.example/2'))
+      const before = stored()
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(stored()).toEqual(before)
+    })
+
+    it('counts what it has found and locks the filters while gathering', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page([work('2')], { next_cursor: 'c3' }))
+      const answer = mockFetchLater(page([]))
+      await purchaseAll()
+
+      expect(await screen.findByText(/2 articles found so far/)).toBeInTheDocument()
+      for (const label of ['From', 'To', 'Page kind', 'Filter by URL']) {
+        expect(screen.getByLabelText(label)).toBeDisabled()
+      }
+      for (const name of ['Find articles', 'Load more', 'Purchase all results']) {
+        expect(screen.getByRole('button', { name })).toBeDisabled()
+      }
+
+      mockQuote()
+      answer()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+    })
+
+    it('stops without a quote, and continues from the last page that loaded', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page([work('news/2')], { next_cursor: 'c3' }))
+      const answer = mockFetchLater(page([work('late')]))
+      await purchaseAll()
+      await screen.findByText(/2 articles found so far/)
+      await stop()
+      answer()
+      expect(screen.queryByText(/found so far/)).not.toBeInTheDocument()
+      const { signal } = vi.mocked(global.fetch).mock.lastCall![1]!
+      expect(signal!.aborted).toBe(true)
+      expect(exported()).toEqual([])
+
+      // The new text applies to everything gathered so far.
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'news')
+      mockFetchOnce(200, page([work('news/3')]))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(requested().slice(2)).toEqual([
+        '/api/publications/pub-1/works?cursor=c3',
+        '/api/publications/pub-1/works?cursor=c3',
+        '/api/purchases/matches',
+        '/api/exports',
+      ])
+      expect(exported()).toEqual([['https://a.example/news/2', 'https://a.example/news/3']])
+    })
+
+    it('starts over after a new search', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page([work('old')], { next_cursor: 'c3' }))
+      mockFetchLater(page([]))
+      await purchaseAll()
+      await screen.findByText(/2 articles found so far/)
+      await stop()
+
+      mockFetchOnce(200, page([work('new')]))
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      await screen.findByText('https://a.example/new')
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(exported()).toEqual([['https://a.example/new']])
+    })
+
+    it('continues from pages loaded after it stopped', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(500, { error: 'boom' })
+      await purchaseAll()
+      await screen.findByRole('alert')
+      mockFetchOnce(200, page([work('2')], { next_cursor: 'c3' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('https://a.example/2')
+      mockFetchOnce(200, page([work('3')]))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(requested().at(-3)).toBe('/api/publications/pub-1/works?cursor=c3')
+      expect(exported()[0]).toHaveLength(3)
+    })
+
+    it('asks for no quote once the Buyer leaves the page', async () => {
+      mockFetchOnce(200, FIRST.first)
+      const { unmount } = mount()
+      await screen.findByText('https://a.example/1')
+      const answer = mockFetchLater(page([work('2')]))
+      await purchaseAll()
+      unmount()
+      expect(vi.mocked(global.fetch).mock.lastCall![1]!.signal!.aborted).toBe(true)
+      answer()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(exported()).toEqual([])
+    })
+
+    it('waits out a rate limit, then asks for the same page again', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(429, { error: 'slow down' }, { 'Retry-After': '1' })
+      mockFetchOnce(200, page([work('2')]))
+      mockQuote()
+      await purchaseAll()
+      expect(await screen.findByText(/waiting 1 second/i)).toBeInTheDocument()
+      await waitFor(() => expect(push).toHaveBeenCalled(), { timeout: 3000 })
+      expect(requested().slice(1, 3)).toEqual([
+        '/api/publications/pub-1/works?cursor=c2',
+        '/api/publications/pub-1/works?cursor=c2',
+      ])
+    })
+
+    it('waits a minute when the rate limit does not say, and can be stopped', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(429, { error: 'slow down' })
+      await purchaseAll()
+      expect(await screen.findByText(/waiting 60 seconds/i)).toBeInTheDocument()
+      await stop()
+      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+      expect(exported()).toEqual([])
+    })
+
+    it('shows why gathering failed, then continues from the last page that loaded', async () => {
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page([work('2')], { next_cursor: 'c3' }))
+      mockFetchOnce(502, { error: 'Catalog unavailable' })
+      await purchaseAll()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Catalog unavailable')
+      expect(exported()).toEqual([])
+
+      mockFetchOnce(200, page([]))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(requested().at(-3)).toBe('/api/publications/pub-1/works?cursor=c3')
+      expect(exported()).toEqual([['https://a.example/1', 'https://a.example/2']])
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('stays on the list with the reason when the quote is refused', async () => {
+      await renderBrowser({ first: page([work('1')]) })
+      mockFetchOnce(200, { count: 0 })
+      mockFetchOnce(422, { error: 'Split this in two', type: 'selection_value_too_large' })
+      await purchaseAll()
+      expect(await screen.findByRole('alert')).toHaveTextContent('Split this in two')
+      expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [true, 1],
+      [false, 0],
+    ])('asks about articles already bought (answer %s)', async (answer, quotes) => {
+      const { asked } = mockConfirm(answer)
+      await renderBrowser({ first: page([work('1'), work('2')]) })
+      mockQuote(1)
+      await purchaseAll()
+      await waitFor(() => expect(asked()).toHaveLength(1))
+      expect(asked()[0]).toMatch(
+        /already bought 1 of these articles\. You will be charged again for it/,
+      )
+      await waitFor(() => expect(exported()).toHaveLength(quotes))
+      if (answer) expect(exported()[0]).toHaveLength(2)
+      else expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+    })
+
+    it('asks before continuing when it could not check for earlier purchases', async () => {
+      const { asked } = mockConfirm(false)
+      await renderBrowser({ first: page([work('1')]) })
+      mockFetchOnce(500, { error: 'boom' })
+      await purchaseAll()
+      await waitFor(() => expect(asked()[0]).toMatch(/couldn't check/))
+      expect(exported()).toEqual([])
+    })
+
+    it('asks when a page loaded earlier could not be searched by date', async () => {
+      const { asked } = mockConfirm(false)
+      await renderBrowser({
+        first: page([], { date_filter: 'unsupported', next_cursor: 'c2' }),
+      })
+      mockFetchOnce(200, page([work('1')], { next_cursor: 'c3' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('https://a.example/1')
+      mockFetchOnce(200, page([work('2')]))
+      mockFetchOnce(200, { count: 0 })
+      await purchaseAll()
+      await waitFor(() => expect(asked()[0]).toMatch(/without modification dates/))
+      expect(exported()).toEqual([])
+    })
+
+    it('stops past 10,000 articles and asks once, with every warning', async () => {
+      const { asked } = mockConfirm(true)
+      await renderBrowser(FIRST)
+      mockFetchOnce(
+        200,
+        page(
+          Array.from({ length: 10_000 }, (_, i) => work(`many/${i}`)),
+          { next_cursor: 'c3', date_filter: 'unsupported' },
+        ),
+      )
+      mockQuote(3)
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(asked()).toHaveLength(1)
+      expect(asked()[0]).toMatch(/only the first 10,000/i)
+      expect(asked()[0]).toMatch(/without modification dates/)
+      expect(asked()[0]).toMatch(/already bought 3/)
+      expect(requested()).not.toContain('/api/publications/pub-1/works?cursor=c3')
+      expect(exported()[0]).toHaveLength(10_000)
+    })
+
+    it('takes exactly 10,000 articles without asking', async () => {
+      const { confirm } = mockConfirm(true)
+      await renderBrowser(FIRST)
+      mockFetchOnce(200, page(Array.from({ length: 9_999 }, (_, i) => work(`many/${i}`))))
+      mockQuote()
+      await purchaseAll()
+      await waitFor(() => expect(push).toHaveBeenCalled())
+      expect(confirm).not.toHaveBeenCalled()
+      expect(exported()[0]).toHaveLength(10_000)
+    })
   })
 })
