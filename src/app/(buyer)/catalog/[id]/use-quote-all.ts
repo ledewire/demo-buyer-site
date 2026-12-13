@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MAX_EXPORT_URLS } from '@/lib/export-urls'
 import { formatCount } from '@/lib/format'
-import { matchingCount, type ResultPages, type ResultReader } from './use-result-pages'
+import { matchingCount, type ResultReader } from './use-result-pages'
 import { urlMatches } from './works-pages'
 
 /** What a quote request for all results is doing, for the Buyer. */
@@ -63,7 +63,7 @@ export function useQuoteAll(reader: ResultReader, onError: (message: string) => 
   // Leaving the page stops it.
   useEffect(() => () => running.current?.abort(), [])
 
-  // Stops the quote. The reading it waited on goes on, for the count.
+  // Stops the quote, and with it the reading it waited on; what was read stays counted.
   const stop = useCallback(() => {
     running.current?.abort()
     setPhase(null)
@@ -85,13 +85,9 @@ export function useQuoteAll(reader: ResultReader, onError: (message: string) => 
    * Gathers, warns and requests the quote; opens its export unless `signal` aborts first.
    * Resolves to whether it opened one.
    */
-  async function requestQuote(
-    loaded: ResultPages,
-    urlFilter: string,
-    signal: AbortSignal,
-  ): Promise<boolean> {
+  async function requestQuote(urlFilter: string, signal: AbortSignal): Promise<boolean> {
     setPhase({ name: 'gathering', urlFilter })
-    const gathered = await reader.readFor(urlFilter, loaded, signal)
+    const gathered = await reader.readFor(urlFilter, signal)
     if (!gathered) return false
     if ('error' in gathered) {
       onError(gathered.error)
@@ -129,14 +125,11 @@ export function useQuoteAll(reader: ResultReader, onError: (message: string) => 
     return true
   }
 
-  /**
-   * Requests a quote for the result set whose first pages are `loaded`, keeping URLs that contain
-   * `urlFilter`.
-   */
-  async function run(loaded: ResultPages, urlFilter: string) {
+  /** Requests a quote for the result set on screen, keeping URLs that contain `urlFilter`. */
+  async function run(urlFilter: string) {
     const controller = new AbortController()
     running.current = controller
-    const opened = await requestQuote(loaded, urlFilter, controller.signal)
+    const opened = await requestQuote(urlFilter, controller.signal)
     // While the export opens, stay busy: a second press would request a second quote.
     if (!opened && !controller.signal.aborted) setPhase(null)
   }

@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest'
 import { countLabel } from './use-result-pages'
 
 describe('countLabel', () => {
+  it('says there may be more while pages are left unread', () => {
+    expect(countLabel(240, { name: 'partial' })).toBe('240+ articles so far')
+  })
+
   it('says the count is still growing while pages are read', () => {
     expect(countLabel(1000, { name: 'reading' })).toBe('1,000+ articles so far')
     expect(countLabel(1000, { name: 'reading', waitSeconds: 3 })).toBe('1,000+ articles so far')

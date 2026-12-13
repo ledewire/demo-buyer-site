@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
@@ -10,6 +10,8 @@ import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
 import { countLabel, isFinal, matchingCount, useResultPages } from './use-result-pages'
 import {
+  FIRST_SCREEN_PAGES,
+  FIRST_SCREEN_WORKS,
   NO_FILTERS,
   isFiltered,
   openingFilters,
@@ -44,16 +46,17 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [filter, setFilter] = useState('')
   // True from the start: the first page loads on open.
   const [loading, setLoading] = useState(true)
-  // How many pages of these results are loaded, and whether any of them left articles out for
-  // having no modification dates.
-  const [pagesLoaded, setPagesLoaded] = useState(0)
-  const [undated, setUndated] = useState(false)
   // Whether these results opened without the opening date range, because the publication has no
-  // modification dates. Unlike `undated`, the Buyer chose no range here: the page dropped its own.
+  // modification dates. The Buyer chose no range here: the page dropped its own.
   const [datesDropped, setDatesDropped] = useState(false)
   // Whether the opening page's answer is in; until then the filters are locked.
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Reading the pages after a short first page, so new results don't open on an empty screen. New
+  // results, a quote or leaving the page stop it.
+  const [filling, setFilling] = useState(false)
+  const fillController = useRef<AbortController | null>(null)
+  useEffect(() => () => fillController.current?.abort(), [])
 
   const reader = useResultPages(publicationId)
   const quoteAll = useQuoteAll(reader, setError)
@@ -71,15 +74,42 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setNextCursor(page.next_cursor)
     setDateFilter(page.date_filter)
     setLoadedFilters(filters)
-    setPagesLoaded((n) => (cursor ? n + 1 : 1))
-    const pageUndated = page.date_filter === 'unsupported'
-    setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
-    // New results: count them from their first page, and stop counting the old ones.
-    if (!cursor) {
+    if (cursor) {
+      reader.extend(cursor, page)
+    } else {
+      // New results: count them from their first page, and stop counting the old ones.
       setDatesDropped(false)
       reader.reset(page, filters)
     }
     return true
+  }
+
+  /**
+   * Shows the pages after `first`, a new result set's first page loaded with `filters`, one at a
+   * time, until the screen holds enough works or enough pages were read. A failed page stops it,
+   * leaving "Load more" to ask for that page again.
+   */
+  async function fill(first: PublicationWorkListResponse, filters: WorksFilters) {
+    const controller = new AbortController()
+    fillController.current = controller
+    let works = first.works.length
+    let pages = 1
+    let cursor = first.next_cursor
+    if (!cursor || works >= FIRST_SCREEN_WORKS) return
+    setFilling(true)
+    try {
+      while (cursor && works < FIRST_SCREEN_WORKS && pages < FIRST_SCREEN_PAGES) {
+        const result = await requestPage(publicationId, filters, cursor, controller.signal)
+        if (controller.signal.aborted) return
+        showResult(result, filters, cursor)
+        if ('error' in result) return
+        works += result.page.works.length
+        pages += 1
+        cursor = result.page.next_cursor
+      }
+    } finally {
+      if (fillController.current === controller) setFilling(false)
+    }
   }
 
   /** Puts `filters` in the date and page kind inputs. */
@@ -89,11 +119,15 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setPageKind(filters.pageKind)
   }
 
-  /** Loads a page of works; resolves to whether it loaded. */
+  /** Loads a page of works, and fills the screen after a first one; resolves to whether it loaded. */
   async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
+    if (!cursor) fillController.current?.abort()
     setError(null)
     setLoading(true)
-    return showResult(await requestPage(publicationId, filters, cursor), filters, cursor)
+    const result = await requestPage(publicationId, filters, cursor)
+    const loaded = showResult(result, filters, cursor)
+    if (loaded && !cursor && 'page' in result) fill(result.page, filters)
+    return loaded
   }
 
   // Puts the opening page on screen, with the filters it was loaded with in the inputs; their
@@ -101,7 +135,9 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const showFirstPage = useEffectEvent(({ result, filters, datesDropped }: OpeningPage) => {
     setOpened(true)
     setInputs(filters)
-    if (showResult(result, filters)) setDatesDropped(datesDropped)
+    if (!showResult(result, filters) || !('page' in result)) return
+    setDatesDropped(datesDropped)
+    fill(result.page, filters)
   })
 
   // Opens on the last three months of articles, the results Buyers mostly want; `loading` starts
@@ -124,11 +160,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     load({ from, to, pageKind })
   }
 
-  // Shows the next page, from what the count has read when it has, so the two don't ask for the
-  // same page.
+  // Shows the next page, from what a quote read when one has, so the two don't ask for the same
+  // page.
   function handleLoadMore() {
     if (!nextCursor) return
-    const read = reader.readPageAfter(pagesLoaded)
+    const read = reader.readPage(nextCursor)
     if (!read) {
       load(loadedFilters, nextCursor)
       return
@@ -137,17 +173,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     showResult({ page: read }, loadedFilters, nextCursor)
   }
 
+  // The quote reads every page itself, so filling the screen first would only race it.
   function handleQuoteAll() {
+    fillController.current?.abort()
     setError(null)
-    quoteAll.run(
-      {
-        pagesRead: pagesLoaded,
-        urls: (works ?? []).map((w) => w.url),
-        cursor: nextCursor,
-        undated,
-      },
-      filter,
-    )
+    quoteAll.run(filter)
   }
 
   // Once results are showing, a new kind reloads them from the first page (no
@@ -419,10 +449,10 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             <button
               type="button"
               onClick={handleLoadMore}
-              disabled={loading || quotingAll}
+              disabled={loading || filling || quotingAll}
               className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
             >
-              {loading ? 'Loading…' : 'Load more'}
+              {loading || filling ? 'Loading…' : 'Load more'}
             </button>
           )}
         </>
