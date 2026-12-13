@@ -2,6 +2,11 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { openingFilters, requestOpeningPage, type WorksFilters } from './works-pages'
 
 describe('openingFilters', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    process.env.TZ = zone
+  })
+
   it('opens on articles from three calendar months before today to today', () => {
     expect(openingFilters(new Date(2026, 11, 13))).toEqual({
       from: '2026-09-13',
@@ -18,11 +23,6 @@ describe('openingFilters', () => {
 
   it('crosses into the previous year', () => {
     expect(openingFilters(new Date(2027, 1, 5)).from).toBe('2026-11-05')
-  })
-
-  const zone = process.env.TZ
-  afterEach(() => {
-    process.env.TZ = zone
   })
 
   it("uses the Buyer's local date, not UTC", () => {

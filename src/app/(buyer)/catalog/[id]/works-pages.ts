@@ -15,6 +15,11 @@ export interface WorksFilters {
 /** No date range and every page kind. */
 export const NO_FILTERS: WorksFilters = { from: '', to: '', pageKind: '' }
 
+/** Whether `filters` narrow the results by date or page kind. */
+export function isFiltered(filters: WorksFilters): boolean {
+  return Boolean(filters.from || filters.to || filters.pageKind)
+}
+
 /** A local calendar date as a date input holds it: `YYYY-MM-DD`. */
 function dateInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -22,7 +27,7 @@ function dateInputValue(date: Date): string {
 }
 
 /**
- * What a publication's page opens on: Articles from three calendar months before `today` to
+ * What a publication's page opens on: articles from three calendar months before `today` to
  * `today`, in the Buyer's local dates. Where that day doesn't exist three months back (31 May),
  * the range starts on that month's last day.
  */

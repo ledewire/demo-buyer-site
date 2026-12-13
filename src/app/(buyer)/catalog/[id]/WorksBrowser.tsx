@@ -10,6 +10,7 @@ import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
 import {
   NO_FILTERS,
+  isFiltered,
   openingFilters,
   requestOpeningPage,
   requestPage,
@@ -19,10 +20,6 @@ import {
   type PageResult,
   type WorksFilters,
 } from './works-pages'
-
-/** Whether `filters` narrow the results by date or page kind. */
-const isFiltered = (filters: WorksFilters) =>
-  Boolean(filters.from || filters.to || filters.pageKind)
 
 interface Props {
   publicationId: string
@@ -51,7 +48,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [pagesLoaded, setPagesLoaded] = useState(0)
   const [undated, setUndated] = useState(false)
   // Whether these results opened without the opening date range, because the publication has no
-  // modification dates.
+  // modification dates. Unlike `undated`, the Buyer chose no range here: the page dropped its own.
   const [datesDropped, setDatesDropped] = useState(false)
   // Whether the opening page's answer is in; until then the filters are locked.
   const [opened, setOpened] = useState(false)
@@ -81,6 +78,13 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     return true
   }
 
+  /** Puts `filters` in the date and page kind inputs. */
+  function setInputs(filters: WorksFilters) {
+    setFrom(filters.from)
+    setTo(filters.to)
+    setPageKind(filters.pageKind)
+  }
+
   /** Loads a page of works; resolves to whether it loaded. */
   async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
     setError(null)
@@ -88,19 +92,15 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     return showResult(await requestPage(publicationId, filters, cursor), filters, cursor)
   }
 
-  /**
-   * Puts the opening page on screen, with the filters it was loaded with in the inputs; their
-   * dates are empty when the publication has none to filter by.
-   */
+  // Puts the opening page on screen, with the filters it was loaded with in the inputs; their
+  // dates are empty when the publication has none to filter by.
   const showFirstPage = useEffectEvent(({ result, filters, datesDropped }: OpeningPage) => {
     setOpened(true)
-    setFrom(filters.from)
-    setTo(filters.to)
-    setPageKind(filters.pageKind)
+    setInputs(filters)
     if (showResult(result, filters)) setDatesDropped(datesDropped)
   })
 
-  // Opens on the last three months of Articles, the results Buyers mostly want; `loading` starts
+  // Opens on the last three months of articles, the results Buyers mostly want; `loading` starts
   // true for it, and the filters stay locked until it is in, so the Buyer can't type into inputs
   // it then fills. "Today" is the Buyer's, so it is read here in their browser, not while the
   // server renders. The cleanup drops the answer if the browser unmounts (or Strict Mode remounts
@@ -147,14 +147,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   // Clears the date range and page kind and reloads. If that fails the rows are still the
   // filtered ones, so the inputs go back to match them.
   async function handleShowAll() {
-    setFrom('')
-    setTo('')
-    setPageKind('')
-    if (!(await load(NO_FILTERS))) {
-      setFrom(loadedFilters.from)
-      setTo(loadedFilters.to)
-      setPageKind(loadedFilters.pageKind)
-    }
+    setInputs(NO_FILTERS)
+    if (!(await load(NO_FILTERS))) setInputs(loadedFilters)
   }
 
   const shown = useMemo(() => {
