@@ -8,6 +8,7 @@ import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
+import { countLabel, matchingCount, useResultPages } from './use-result-pages'
 import {
   NO_FILTERS,
   isFiltered,
@@ -54,7 +55,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const quoteAll = useQuoteAll(publicationId, setError)
+  const reader = useResultPages(publicationId)
+  const quoteAll = useQuoteAll(reader, setError)
   const quotingAll = quoteAll.step !== null
 
   /** Puts a loaded page (or its failure) on screen; returns whether it loaded. */
@@ -72,9 +74,17 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setPagesLoaded((n) => (cursor ? n + 1 : 1))
     const pageUndated = page.date_filter === 'unsupported'
     setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
-    if (!cursor) setDatesDropped(false)
-    // Different results: what was gathered from the old ones doesn't belong to them.
-    if (!cursor) quoteAll.discard()
+    // New results: count them from their first page, and stop counting the old ones.
+    if (!cursor) {
+      setDatesDropped(false)
+      const first = {
+        pagesRead: 1,
+        urls: page.works.map((w) => w.url),
+        cursor: page.next_cursor,
+        undated: pageUndated,
+      }
+      reader.reset(first, filters)
+    }
     return true
   }
 
@@ -129,7 +139,6 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
         cursor: nextCursor,
         undated,
       },
-      loadedFilters,
       filter,
     )
   }
@@ -154,6 +163,13 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const shown = useMemo(() => {
     return (works ?? []).filter((w) => urlMatches(w.url, filter))
   }, [works, filter])
+
+  // How many articles read so far match "Filter by URL"; typing in it asks for nothing new.
+  const counted = useMemo(
+    () => (reader.pages ? matchingCount(reader.pages.urls, filter) : 0),
+    [reader.pages, filter],
+  )
+  const count = reader.status && countLabel(counted, reader.status)
 
   const toSelected = (w: PublicationWork) => ({ url: w.url, publicationId, publicationName })
   const selectedHere = selection.items.filter((w) => w.publicationId === publicationId).length
@@ -248,6 +264,13 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
       {works && (
         <>
+          {count && <p className="text-sm font-medium text-gray-700">{count}</p>}
+          {/* Announced once, when the count is final; not on every page read. */}
+          <p className="sr-only" aria-live="polite">
+            {reader.status?.name === 'done' || reader.status?.name === 'capped'
+              ? `${count} match`
+              : ''}
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               type="search"
