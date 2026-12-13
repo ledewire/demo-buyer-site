@@ -91,14 +91,14 @@ export function useQuoteAll(reader: ResultReader, onError: (message: string) => 
     signal: AbortSignal,
   ): Promise<boolean> {
     setPhase({ name: 'gathering', urlFilter })
-    const read = await reader.readFor(urlFilter, loaded, signal)
-    if (!read) return false
-    if ('error' in read) {
-      onError(read.error)
+    const gathered = await reader.readFor(urlFilter, loaded, signal)
+    if (!gathered) return false
+    if ('error' in gathered) {
+      onError(gathered.error)
       return false
     }
-    const matching = read.pages.urls.filter((url) => urlMatches(url, urlFilter))
-    const { undated } = read.pages
+    const matching = gathered.pages.urls.filter((url) => urlMatches(url, urlFilter))
+    const { undated } = gathered.pages
     if (matching.length === 0) {
       const nothing = 'No articles match, so there is nothing to quote.'
       onError(undated ? `${nothing} ${UNDATED_WARNING}` : nothing)

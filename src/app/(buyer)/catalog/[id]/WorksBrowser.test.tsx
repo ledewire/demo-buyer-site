@@ -278,6 +278,35 @@ describe('WorksBrowser', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
 
+    it('shows a page the count has read on Load more, without asking for it again', async () => {
+      await renderBrowser({
+        first: page([work('1')], { next_cursor: 'c2' }),
+        rest: [page([work('2')])],
+      })
+      await screen.findByText('2 articles')
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
+      expect(requested()).toEqual([OPENING, `${OPENING}&cursor=c2`])
+      expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+    })
+
+    it('announces a count that is final when the list first shows', async () => {
+      mockFetchOnce(200, page([work('1'), work('2')]))
+      mount()
+      // The live region is on the page before the count, so screen readers hear it arrive.
+      expect(document.querySelector('[aria-live="polite"]')).toBeInTheDocument()
+      await screen.findByText('2 articles')
+      expect(announced()).toBe('2 articles match')
+    })
+
+    it('announces the count once, not on each key typed in "Filter by URL"', async () => {
+      await renderBrowser({ first: page([work('sports/1'), work('news/1')]) })
+      expect(announced()).toBe('2 articles match')
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'sports')
+      expect(screen.getByText('1 article')).toBeInTheDocument()
+      expect(announced()).toBe('2 articles match')
+    })
+
     it('stops reading when the Buyer leaves the page', async () => {
       mockFetchOnce(200, page([work('1')], { next_cursor: 'c2' }))
       const answer = mockFetchLater(page([work('2')], { next_cursor: 'c3' }))

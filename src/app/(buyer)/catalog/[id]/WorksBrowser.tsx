@@ -8,7 +8,7 @@ import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
-import { countLabel, matchingCount, useResultPages } from './use-result-pages'
+import { countLabel, isFinal, matchingCount, useResultPages } from './use-result-pages'
 import {
   NO_FILTERS,
   isFiltered,
@@ -77,13 +77,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     // New results: count them from their first page, and stop counting the old ones.
     if (!cursor) {
       setDatesDropped(false)
-      const first = {
-        pagesRead: 1,
-        urls: page.works.map((w) => w.url),
-        cursor: page.next_cursor,
-        undated: pageUndated,
-      }
-      reader.reset(first, filters)
+      reader.reset(page, filters)
     }
     return true
   }
@@ -130,6 +124,19 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     load({ from, to, pageKind })
   }
 
+  // Shows the next page, from what the count has read when it has, so the two don't ask for the
+  // same page.
+  function handleLoadMore() {
+    if (!nextCursor) return
+    const read = reader.readPageAfter(pagesLoaded)
+    if (!read) {
+      load(loadedFilters, nextCursor)
+      return
+    }
+    setError(null)
+    showResult({ page: read }, loadedFilters, nextCursor)
+  }
+
   function handleQuoteAll() {
     setError(null)
     quoteAll.run(
@@ -165,11 +172,22 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   }, [works, filter])
 
   // How many articles read so far match "Filter by URL"; typing in it asks for nothing new.
-  const counted = useMemo(
+  const matched = useMemo(
     () => (reader.pages ? matchingCount(reader.pages.urls, filter) : 0),
     [reader.pages, filter],
   )
-  const count = reader.status && countLabel(counted, reader.status)
+  const countText = reader.status && countLabel(matched, reader.status)
+
+  // Screen readers hear the count once per result set, when it is final; not on every page read,
+  // nor on every key typed in "Filter by URL" after.
+  const finalId = isFinal(reader.status) ? reader.id : null
+  const [announced, setAnnounced] = useState<{ id: number | null; text: string }>({
+    id: null,
+    text: '',
+  })
+  if (finalId !== null && finalId !== announced.id) {
+    setAnnounced({ id: finalId, text: `${countText} match` })
+  }
 
   const toSelected = (w: PublicationWork) => ({ url: w.url, publicationId, publicationName })
   const selectedHere = selection.items.filter((w) => w.publicationId === publicationId).length
@@ -239,6 +257,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
         </fieldset>
       </form>
 
+      {/* On the page from the start, so a count that is final when the list first shows is heard. */}
+      <p className="sr-only" aria-live="polite">
+        {announced.text}
+      </p>
+
       {error && (
         <p
           role="alert"
@@ -264,13 +287,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
       {works && (
         <>
-          {count && <p className="text-sm font-medium text-gray-700">{count}</p>}
-          {/* Announced once, when the count is final; not on every page read. */}
-          <p className="sr-only" aria-live="polite">
-            {reader.status?.name === 'done' || reader.status?.name === 'capped'
-              ? `${count} match`
-              : ''}
-          </p>
+          {countText && <p className="text-sm font-medium text-gray-700">{countText}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               type="search"
@@ -401,7 +418,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           {nextCursor && (
             <button
               type="button"
-              onClick={() => load(loadedFilters, nextCursor)}
+              onClick={handleLoadMore}
               disabled={loading || quotingAll}
               className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
             >

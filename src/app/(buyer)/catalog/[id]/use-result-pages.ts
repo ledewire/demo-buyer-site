@@ -27,6 +27,11 @@ export type ReadStatus =
   /** Stopped with pages left, because a page failed to load. */
   | { name: 'failed' }
 
+/** Whether reading stopped for good: every page read, or as many as an export can hold. */
+export function isFinal(status: ReadStatus | null): boolean {
+  return status?.name === 'done' || status?.name === 'capped'
+}
+
 /** The overview line for `count` matching articles, read as far as `status` says. */
 export function countLabel(count: number, status: ReadStatus): string {
   const articles = (n: number) => `${formatCount(n)} ${n === 1 ? 'article' : 'articles'}`
@@ -45,8 +50,13 @@ export function matchingCount(urls: string[], urlFilter: string): number {
   return urls.filter((url) => urlMatches(url, urlFilter)).length
 }
 
+/** What the first page of a result set holds, and where the next one starts. */
+export function firstPages(page: PublicationWorkListResponse): ResultPages {
+  return withPage({ pagesRead: 0, urls: [], cursor: null, undated: false }, page)
+}
+
 /** The pages read so far with `page` added after them. */
-export function withPage(pages: ResultPages, page: PublicationWorkListResponse): ResultPages {
+function withPage(pages: ResultPages, page: PublicationWorkListResponse): ResultPages {
   return {
     pagesRead: pages.pagesRead + 1,
     urls: [...new Set([...pages.urls, ...page.works.map((w) => w.url)])],
@@ -76,55 +86,69 @@ function aborted(signal: AbortSignal): Promise<void> {
 
 /** One result set being read, and the loop reading it, if one is running. */
 interface ResultSet {
+  /** Tells this result set's count from those before it. */
+  id: number
   filters: WorksFilters
   pages: ResultPages
+  /** The pages read in the background, by page number, for "Load more" to show. */
+  read: Map<number, PublicationWorkListResponse>
   controller: AbortController
   /** Resolves to the message of the failure it stopped on, or null. */
   loop: Promise<string | null> | null
+  /** The "Filter by URL" text of a quote waiting on the reading; null when none is. */
+  quoteUrlFilter: string | null
 }
 
 /**
  * Reads every page of the result set on screen in the background, so the page can say how many
  * articles match. Reading stops once more articles were read than an export can hold. A quote
- * for all results reads on from where this got to, in the same loop, so no page is read twice
- * and two reads never run at once.
+ * for all results reads on from where this got to, in the same loop, and "Load more" shows the
+ * pages it has read, so no page is read twice by them and two reads never run at once.
  */
 export function useResultPages(publicationId: string) {
-  const [read, setRead] = useState<{ pages: ResultPages; status: ReadStatus } | null>(null)
-  const current = useRef<ResultSet | null>(null)
-  // The "Filter by URL" text of a quote waiting on the reading; null when none is.
-  const demand = useRef<string | null>(null)
+  const [state, setState] = useState<{
+    id: number
+    pages: ResultPages
+    status: ReadStatus
+  } | null>(null)
+  const currentSet = useRef<ResultSet | null>(null)
 
   // Leaving the page stops it.
-  useEffect(() => () => current.current?.controller.abort(), [])
+  useEffect(() => () => currentSet.current?.controller.abort(), [])
 
-  /** Whether another page should be read: there is one, and what is wanted isn't in hand yet. */
-  function wanted(pages: ResultPages): boolean {
+  function show(set: ResultSet, status: ReadStatus) {
+    setState({ id: set.id, pages: set.pages, status })
+  }
+
+  /** Whether to read another page: there is one, and as many as are wanted aren't in hand yet. */
+  function wantsNextPage(set: ResultSet): boolean {
+    const { pages, quoteUrlFilter } = set
     if (!pages.cursor) return false
-    const urlFilter = demand.current
-    const matching = urlFilter === null ? pages.urls.length : matchingCount(pages.urls, urlFilter)
+    const matching =
+      quoteUrlFilter === null ? pages.urls.length : matchingCount(pages.urls, quoteUrlFilter)
     return matching <= MAX_EXPORT_URLS
   }
 
   async function readPages(set: ResultSet): Promise<string | null> {
     const { signal } = set.controller
-    while (wanted(set.pages)) {
-      setRead({ pages: set.pages, status: { name: 'reading' } })
+    while (wantsNextPage(set)) {
+      show(set, { name: 'reading' })
       const result = await requestPage(publicationId, set.filters, set.pages.cursor!, signal)
       if (signal.aborted) return null
       if ('error' in result) {
         if (result.retryAfter === undefined) {
-          setRead({ pages: set.pages, status: { name: 'failed' } })
+          show(set, { name: 'failed' })
           return result.error
         }
-        setRead({ pages: set.pages, status: { name: 'reading', waitSeconds: result.retryAfter } })
+        show(set, { name: 'reading', waitSeconds: result.retryAfter })
         await wait(result.retryAfter, signal)
         if (signal.aborted) return null
         continue
       }
       set.pages = withPage(set.pages, result.page)
+      set.read.set(set.pages.pagesRead, result.page)
     }
-    setRead({ pages: set.pages, status: { name: set.pages.cursor ? 'capped' : 'done' } })
+    show(set, { name: set.pages.cursor ? 'capped' : 'done' })
     return null
   }
 
@@ -142,12 +166,25 @@ export function useResultPages(publicationId: string) {
    * Starts reading a new result set, whose first page is `first`, loaded with `filters`. Any
    * reading of the results before it stops, and nothing it later hears changes the new count.
    */
-  function reset(first: ResultPages, filters: WorksFilters) {
-    current.current?.controller.abort()
-    const set: ResultSet = { filters, pages: first, controller: new AbortController(), loop: null }
-    current.current = set
-    setRead({ pages: first, status: { name: first.cursor ? 'reading' : 'done' } })
+  function reset(first: PublicationWorkListResponse, filters: WorksFilters) {
+    currentSet.current?.controller.abort()
+    const set: ResultSet = {
+      id: (currentSet.current?.id ?? 0) + 1,
+      filters,
+      pages: firstPages(first),
+      read: new Map(),
+      controller: new AbortController(),
+      loop: null,
+      quoteUrlFilter: null,
+    }
+    currentSet.current = set
+    show(set, { name: set.pages.cursor ? 'reading' : 'done' })
     loopFor(set)
+  }
+
+  /** The page after the first `pagesLoaded` of these results, if it has been read; else null. */
+  function readPageAfter(pagesLoaded: number): PublicationWorkListResponse | null {
+    return currentSet.current?.read.get(pagesLoaded + 1) ?? null
   }
 
   /**
@@ -160,20 +197,28 @@ export function useResultPages(publicationId: string) {
     loaded: ResultPages,
     signal: AbortSignal,
   ): Promise<{ pages: ResultPages } | { error: string } | null> {
-    const set = current.current
+    const set = currentSet.current
     if (!set) return { pages: loaded }
     if (!set.loop && loaded.pagesRead > set.pages.pagesRead) set.pages = loaded
-    demand.current = urlFilter
+    set.quoteUrlFilter = urlFilter
     try {
       const error = await Promise.race([loopFor(set), aborted(signal).then(() => null)])
-      if (signal.aborted || current.current !== set) return null
+      if (signal.aborted || currentSet.current !== set) return null
       return error ? { error } : { pages: set.pages }
     } finally {
-      demand.current = null
+      set.quoteUrlFilter = null
     }
   }
 
-  return { pages: read?.pages ?? null, status: read?.status ?? null, reset, readFor }
+  return {
+    /** Tells one result set's count from the next one's. */
+    id: state?.id ?? null,
+    pages: state?.pages ?? null,
+    status: state?.status ?? null,
+    reset,
+    readPageAfter,
+    readFor,
+  }
 }
 
 export type ResultReader = ReturnType<typeof useResultPages>
