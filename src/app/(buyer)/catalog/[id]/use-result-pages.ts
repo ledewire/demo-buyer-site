@@ -102,8 +102,9 @@ interface ResultSet {
 /**
  * Reads every page of the result set on screen in the background, so the page can say how many
  * articles match. Reading stops once more articles were read than an export can hold. A quote
- * for all results reads on from where this got to, in the same loop, and "Load more" shows the
- * pages it has read, so no page is read twice by them and two reads never run at once.
+ * for all results reads on from where this got to, in the same loop, so the two never read at
+ * once. "Load more" shows the pages this has read; it asks for a page itself only when this hasn't
+ * read it yet.
  */
 export function useResultPages(publicationId: string) {
   const [state, setState] = useState<{
