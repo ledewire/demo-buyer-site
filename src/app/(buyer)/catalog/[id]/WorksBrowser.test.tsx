@@ -363,7 +363,7 @@ describe('WorksBrowser', () => {
   describe('purchasing all results', () => {
     const work = (path: string) => ({ url: `https://a.example/${path}`, last_mod: null })
     const purchaseAll = () =>
-      userEvent.click(screen.getByRole('button', { name: 'Purchase all results' }))
+      userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
 
     /** The URLs each `POST /api/exports` asked for. */
     const exported = () =>
@@ -422,16 +422,16 @@ describe('WorksBrowser', () => {
 
     it('is offered only where articles can be licensed in bulk and there may be some', async () => {
       await renderBrowser({ ...FIRST, bulkLicensable: false })
-      expect(screen.queryByRole('button', { name: 'Purchase all results' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Request quote' })).toBeNull()
     })
 
     it('is offered on an empty page with more behind it, but not on an empty result', async () => {
       await renderBrowser({ first: page([], { next_cursor: 'c2' }) })
-      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Request quote' })).toBeEnabled()
       mockFetchOnce(200, page([]))
       await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
       await screen.findByText('No articles found.')
-      expect(screen.queryByRole('button', { name: 'Purchase all results' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Request quote' })).toBeNull()
     })
 
     it('uses the filters the rows came from, not unsearched edits to them', async () => {
@@ -465,7 +465,7 @@ describe('WorksBrowser', () => {
       await userEvent.type(screen.getByLabelText('Filter by URL'), 'zzz')
       mockFetchOnce(200, page([work('2')]))
       await purchaseAll()
-      expect(await screen.findByRole('alert')).toHaveTextContent('No articles match')
+      expect(await screen.findByRole('alert')).toHaveTextContent('No articles match, so there is nothing to quote.')
       expect(exported()).toEqual([])
     })
 
@@ -489,7 +489,7 @@ describe('WorksBrowser', () => {
       for (const label of ['From', 'To', 'Page kind', 'Filter by URL']) {
         expect(screen.getByLabelText(label)).toBeDisabled()
       }
-      for (const name of ['Find articles', 'Load more', 'Purchase all results']) {
+      for (const name of ['Find articles', 'Load more', 'Request quote']) {
         expect(screen.getByRole('button', { name })).toBeDisabled()
       }
 
@@ -598,7 +598,7 @@ describe('WorksBrowser', () => {
       mockQuote()
       await stop()
       await settle()
-      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Request quote' })).toBeEnabled()
       expect(exported()).toEqual([])
     })
 
@@ -625,7 +625,7 @@ describe('WorksBrowser', () => {
       await purchaseAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
       await settle()
-      expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Request quote' })).toBeDisabled()
       expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
     })
 
@@ -668,7 +668,7 @@ describe('WorksBrowser', () => {
       await settle()
       expect(exported()).toHaveLength(quotes)
       if (answer) expect(exported()[0]).toHaveLength(2)
-      else expect(screen.getByRole('button', { name: 'Purchase all results' })).toBeEnabled()
+      else expect(screen.getByRole('button', { name: 'Request quote' })).toBeEnabled()
     })
 
     it.each([

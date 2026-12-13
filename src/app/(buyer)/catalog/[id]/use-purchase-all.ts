@@ -149,7 +149,7 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
     if (!matching) return false
     const undated = gathered.current?.undated
     if (matching.length === 0) {
-      const nothing = 'No articles match, so there is nothing to purchase.'
+      const nothing = 'No articles match, so there is nothing to quote.'
       onError(undated ? `${nothing} ${UNDATED_WARNING}` : nothing)
       return false
     }
