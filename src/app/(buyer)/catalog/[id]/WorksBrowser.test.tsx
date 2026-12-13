@@ -362,8 +362,7 @@ describe('WorksBrowser', () => {
 
   describe('purchasing all results', () => {
     const work = (path: string) => ({ url: `https://a.example/${path}`, last_mod: null })
-    const purchaseAll = () =>
-      userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
+    const purchaseAll = () => userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
 
     /** The URLs each `POST /api/exports` asked for. */
     const exported = () =>
@@ -465,7 +464,9 @@ describe('WorksBrowser', () => {
       await userEvent.type(screen.getByLabelText('Filter by URL'), 'zzz')
       mockFetchOnce(200, page([work('2')]))
       await purchaseAll()
-      expect(await screen.findByRole('alert')).toHaveTextContent('No articles match, so there is nothing to quote.')
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No articles match, so there is nothing to quote.',
+      )
       expect(exported()).toEqual([])
     })
 
