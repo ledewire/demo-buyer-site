@@ -243,7 +243,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
                   disabled={loading || purchasing}
                   className="px-3 py-1 rounded-md font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  Purchase all results
+                  Request quote
                 </button>
               )}
               {selection.items.length > 0 && (
