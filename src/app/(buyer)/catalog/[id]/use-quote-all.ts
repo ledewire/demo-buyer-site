@@ -16,8 +16,8 @@ export interface ResultPages {
   undated: boolean
 }
 
-/** What a purchase is doing, for the Buyer. */
-export type PurchaseStep =
+/** What a quote request for all results is doing, for the Buyer. */
+export type QuoteAllStep =
   | { name: 'gathering'; found: number; waitSeconds?: number }
   /** Every article is in hand; checking for earlier purchases, then requesting the quote. */
   | { name: 'quoting' }
@@ -68,13 +68,13 @@ async function earlierPurchaseWarning(urls: string[], signal: AbortSignal): Prom
 }
 
 /**
- * Buys a whole result set at once, up to the point of approval: `run` gathers every article in
- * it, requests one quote and opens that export. What it has gathered is kept when it stops or
- * fails, so the next `run` continues from there, until `discard`.
+ * Requests a quote for a whole result set at once, up to the point of approval: `run` gathers
+ * every article in it, requests one quote and opens that export. What it has gathered is kept
+ * when it stops or fails, so the next `run` continues from there, until `discard`.
  */
-export function usePurchaseAll(publicationId: string, onError: (message: string) => void) {
+export function useQuoteAll(publicationId: string, onError: (message: string) => void) {
   const router = useRouter()
-  const [step, setStep] = useState<PurchaseStep | null>(null)
+  const [step, setStep] = useState<QuoteAllStep | null>(null)
   const running = useRef<AbortController | null>(null)
   const gathered = useRef<ResultPages | null>(null)
 
@@ -139,7 +139,7 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
    * Gathers, warns and requests the quote; opens its export unless `signal` aborts first.
    * Resolves to whether it opened one.
    */
-  async function purchase(
+  async function requestQuote(
     start: ResultPages,
     filters: WorksFilters,
     urlFilter: string,
@@ -178,7 +178,10 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
     return true
   }
 
-  /** Buys the result set whose first pages are `loaded`, keeping URLs that contain `urlFilter`. */
+  /**
+   * Requests a quote for the result set whose first pages are `loaded`, keeping URLs that contain
+   * `urlFilter`.
+   */
   async function run(loaded: ResultPages, filters: WorksFilters, urlFilter: string) {
     const controller = new AbortController()
     running.current = controller
@@ -186,7 +189,7 @@ export function usePurchaseAll(publicationId: string, onError: (message: string)
     const kept = gathered.current
     const start = kept && kept.pagesRead > loaded.pagesRead ? kept : loaded
     gathered.current = start
-    const opened = await purchase(start, filters, urlFilter, controller.signal)
+    const opened = await requestQuote(start, filters, urlFilter, controller.signal)
     // While the export opens, stay busy: a second press would request a second quote.
     if (!opened && !controller.signal.aborted) setStep(null)
   }

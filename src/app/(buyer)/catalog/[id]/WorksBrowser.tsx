@@ -7,7 +7,7 @@ import { useExportSelection } from '@/lib/export-selection'
 import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
-import { usePurchaseAll, type PurchaseStep } from './use-purchase-all'
+import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
 import {
   requestPage,
   urlMatches,
@@ -47,8 +47,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [undated, setUndated] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const purchase = usePurchaseAll(publicationId, setError)
-  const purchasing = purchase.step !== null
+  const quoteAll = useQuoteAll(publicationId, setError)
+  const quotingAll = quoteAll.step !== null
 
   /** Puts a loaded page (or its failure) on screen; returns whether it loaded. */
   function showResult(result: PageResult, filters: WorksFilters, cursor?: string): boolean {
@@ -66,7 +66,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     const pageUndated = page.date_filter === 'unsupported'
     setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
     // Different results: what was gathered from the old ones doesn't belong to them.
-    if (!cursor) purchase.discard()
+    if (!cursor) quoteAll.discard()
     return true
   }
 
@@ -95,9 +95,9 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     load({ from, to, pageKind })
   }
 
-  function handlePurchaseAll() {
+  function handleQuoteAll() {
     setError(null)
-    purchase.run(
+    quoteAll.run(
       {
         pagesRead: pagesLoaded,
         urls: (works ?? []).map((w) => w.url),
@@ -136,7 +136,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
       )}
 
       <form onSubmit={handleSearch}>
-        <fieldset disabled={purchasing} className="flex flex-wrap items-end gap-3">
+        <fieldset disabled={quotingAll} className="flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="works-from" className="block text-xs font-medium text-gray-600">
               From
@@ -221,7 +221,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
               placeholder="Filter by URL"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              disabled={purchasing}
+              disabled={quotingAll}
               className="w-full sm:w-72 rounded-md border-gray-300 text-sm shadow-xs"
             />
             <div className="flex items-center gap-4 text-sm">
@@ -239,8 +239,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
               {bulkLicensable && (works.length > 0 || nextCursor) && (
                 <button
                   type="button"
-                  onClick={handlePurchaseAll}
-                  disabled={loading || purchasing}
+                  onClick={handleQuoteAll}
+                  disabled={loading || quotingAll}
                   className="px-3 py-1 rounded-md font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
                 >
                   Request quote
@@ -254,7 +254,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             </div>
           </div>
 
-          {purchase.step && <PurchaseProgress step={purchase.step} onStop={purchase.stop} />}
+          {quoteAll.step && <QuoteAllProgress step={quoteAll.step} onStop={quoteAll.stop} />}
 
           {shown.length === 0 ? (
             <p className="text-sm text-gray-500 py-8 text-center">
@@ -333,7 +333,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             <button
               type="button"
               onClick={() => load(loadedFilters, nextCursor)}
-              disabled={loading || purchasing}
+              disabled={loading || quotingAll}
               className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
             >
               {loading ? 'Loading…' : 'Load more'}
@@ -345,8 +345,8 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   )
 }
 
-/** What a purchase of all results is doing. It can be stopped while it gathers. */
-function PurchaseProgress({ step, onStop }: { step: PurchaseStep; onStop: () => void }) {
+/** What a quote request for all results is doing. It can be stopped while it gathers. */
+function QuoteAllProgress({ step, onStop }: { step: QuoteAllStep; onStop: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50 border border-indigo-200 rounded-lg px-4 py-3 text-sm text-indigo-900">
       <p role="status">
@@ -365,7 +365,7 @@ function PurchaseProgress({ step, onStop }: { step: PurchaseStep; onStop: () => 
   )
 }
 
-function gatheringMessage({ found, waitSeconds }: Extract<PurchaseStep, { name: 'gathering' }>) {
+function gatheringMessage({ found, waitSeconds }: Extract<QuoteAllStep, { name: 'gathering' }>) {
   const count = `${formatCount(found)} ${found === 1 ? 'article' : 'articles'} found so far`
   if (waitSeconds === undefined) return `Gathering articles… ${count}.`
   return `${count}. Too many requests — waiting ${waitSeconds} ${waitSeconds === 1 ? 'second' : 'seconds'} to continue.`
