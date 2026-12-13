@@ -310,6 +310,7 @@ export default function KeyManager<T>({ config, apiPath, initialKeys, toRow }: P
                   )}
                   {showStore && (
                     <td className="px-4 py-3 text-sm text-gray-600">
+                      {/* `||`, not `??`: an empty name falls back to the id too. */}
                       {k.store_name || <span className="font-mono">{k.store_id}</span>}
                     </td>
                   )}
