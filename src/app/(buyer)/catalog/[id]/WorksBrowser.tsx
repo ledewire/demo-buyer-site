@@ -9,15 +9,17 @@ import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
 import {
+  NO_FILTERS,
+  isFiltered,
+  openingFilters,
+  requestOpeningPage,
   requestPage,
   urlMatches,
+  type OpeningPage,
   type PageKindFilter,
   type PageResult,
   type WorksFilters,
 } from './works-pages'
-
-/** No date range and every page kind: what the browser opens on. */
-const NO_FILTERS: WorksFilters = { from: '', to: '', pageKind: '' }
 
 interface Props {
   publicationId: string
@@ -45,6 +47,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   // having no modification dates.
   const [pagesLoaded, setPagesLoaded] = useState(0)
   const [undated, setUndated] = useState(false)
+  // Whether these results opened without the opening date range, because the publication has no
+  // modification dates. Unlike `undated`, the Buyer chose no range here: the page dropped its own.
+  const [datesDropped, setDatesDropped] = useState(false)
+  // Whether the opening page's answer is in; until then the filters are locked.
+  const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const quoteAll = useQuoteAll(publicationId, setError)
@@ -65,9 +72,17 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setPagesLoaded((n) => (cursor ? n + 1 : 1))
     const pageUndated = page.date_filter === 'unsupported'
     setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
+    if (!cursor) setDatesDropped(false)
     // Different results: what was gathered from the old ones doesn't belong to them.
     if (!cursor) quoteAll.discard()
     return true
+  }
+
+  /** Puts `filters` in the date and page kind inputs. */
+  function setInputs(filters: WorksFilters) {
+    setFrom(filters.from)
+    setTo(filters.to)
+    setPageKind(filters.pageKind)
   }
 
   /** Loads a page of works; resolves to whether it loaded. */
@@ -77,15 +92,25 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     return showResult(await requestPage(publicationId, filters, cursor), filters, cursor)
   }
 
-  // Opens on the first page with no filters, so the Buyer sees articles straight away;
-  // `loading` starts true for it. The cleanup drops the answer if the browser unmounts (or
-  // Strict Mode remounts it) before it is in. The page remounts per publication, so a new
-  // `publicationId` never meets the old one's rows.
-  const showFirstPage = useEffectEvent((result: PageResult) => showResult(result, NO_FILTERS))
+  // Puts the opening page on screen, with the filters it was loaded with in the inputs; their
+  // dates are empty when the publication has none to filter by.
+  const showFirstPage = useEffectEvent(({ result, filters, datesDropped }: OpeningPage) => {
+    setOpened(true)
+    setInputs(filters)
+    if (showResult(result, filters)) setDatesDropped(datesDropped)
+  })
+
+  // Opens on the last three months of articles, the results Buyers mostly want; `loading` starts
+  // true for it, and the filters stay locked until it is in, so the Buyer can't type into inputs
+  // it then fills. "Today" is the Buyer's, so it is read here in their browser, not while the
+  // server renders. The cleanup drops the answer if the browser unmounts (or Strict Mode remounts
+  // it) before it is in. The page remounts per publication, so a new `publicationId` never meets
+  // the old one's rows.
   useEffect(() => {
     const controller = new AbortController()
-    requestPage(publicationId, NO_FILTERS, undefined, controller.signal).then((result) => {
-      if (!controller.signal.aborted) showFirstPage(result)
+    const opening = openingFilters(new Date())
+    requestOpeningPage(publicationId, opening, controller.signal).then((first) => {
+      if (!controller.signal.aborted) showFirstPage(first)
     })
     return () => controller.abort()
   }, [publicationId])
@@ -119,6 +144,13 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     }
   }
 
+  // Clears the date range and page kind and reloads. If that fails the rows are still the
+  // filtered ones, so the inputs go back to match them.
+  async function handleShowAll() {
+    setInputs(NO_FILTERS)
+    if (!(await load(NO_FILTERS))) setInputs(loadedFilters)
+  }
+
   const shown = useMemo(() => {
     return (works ?? []).filter((w) => urlMatches(w.url, filter))
   }, [works, filter])
@@ -136,7 +168,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
       )}
 
       <form onSubmit={handleSearch}>
-        <fieldset disabled={quotingAll} className="flex flex-wrap items-end gap-3">
+        <fieldset disabled={quotingAll || !opened} className="flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="works-from" className="block text-xs font-medium text-gray-600">
               From
@@ -206,9 +238,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
         </p>
       )}
 
-      {dateFilter === 'unsupported' && (
+      {(datesDropped || dateFilter === 'unsupported') && (
         <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-sm px-3 py-2">
-          This publication has no modification dates; the date range was ignored.
+          {datesDropped
+            ? "This publication's articles can't be filtered by date: they have no modification dates."
+            : "Articles without modification dates can't be included in a date range. This publication's articles have none, so clear the dates to see them."}
         </p>
       )}
 
@@ -257,12 +291,24 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           {quoteAll.step && <QuoteAllProgress step={quoteAll.step} onStop={quoteAll.stop} />}
 
           {shown.length === 0 ? (
-            <p className="text-sm text-gray-500 py-8 text-center">
-              {/* A page_kind filter runs per catalog page, so an empty page isn't the end. */}
-              {nextCursor
-                ? 'No matching articles on this page — load more to keep looking.'
-                : 'No articles found.'}
-            </p>
+            <div className="py-8 text-center text-sm space-y-2">
+              <p className="text-gray-500">
+                {/* A page_kind filter runs per catalog page, so an empty page isn't the end. */}
+                {nextCursor
+                  ? 'No matching articles on this page — load more to keep looking.'
+                  : 'No articles found.'}
+              </p>
+              {isFiltered(loadedFilters) && (
+                <button
+                  type="button"
+                  onClick={handleShowAll}
+                  disabled={loading || quotingAll}
+                  className="font-medium text-indigo-600 hover:text-indigo-800 underline disabled:opacity-50"
+                >
+                  Show all articles
+                </button>
+              )}
+            </div>
           ) : (
             <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200">
