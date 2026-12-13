@@ -40,6 +40,7 @@ const onePage: ContentSearchResponse = {
       citation_count: null,
       publication: null,
       filing: null,
+      earnings_call: null,
     },
   ],
   next_cursor: null,

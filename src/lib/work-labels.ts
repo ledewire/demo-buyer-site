@@ -9,6 +9,8 @@ export type PageKind = PublicationWork['page_kind']
  */
 export const PAGE_KIND_LABELS = {
   article: 'Article',
+  discussion: 'Discussion',
+  data: 'Data',
   section_index: 'Section index',
   homepage: 'Homepage',
   media: 'Media',

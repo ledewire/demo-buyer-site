@@ -14,6 +14,8 @@ describe('topicLabel', () => {
 describe('isPageKind', () => {
   it('accepts the SDK page kinds and rejects anything else', () => {
     expect(isPageKind('section_index')).toBe(true)
+    expect(isPageKind('discussion')).toBe(true)
+    expect(isPageKind('data')).toBe(true)
     expect(isPageKind('blog')).toBe(false)
     expect(isPageKind('toString')).toBe(false)
   })

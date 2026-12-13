@@ -14,6 +14,7 @@ function makePurchase(overrides: Partial<PurchaseResponse> = {}): PurchaseRespon
       resource_url: null,
       publication: null,
       filing: null,
+      earnings_call: null,
     },
     buyer_id: 'b-1',
     buyer: { id: 'b-1', name: 'Alice' },
@@ -156,6 +157,7 @@ describe('PurchasesList', () => {
               resource_url: null,
               publication: null,
               filing: null,
+              earnings_call: null,
             },
           }),
           makePurchase({
@@ -168,6 +170,7 @@ describe('PurchasesList', () => {
               resource_url: null,
               publication: null,
               filing: null,
+              earnings_call: null,
             },
           }),
         ]}
