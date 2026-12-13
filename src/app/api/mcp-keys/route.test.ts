@@ -104,6 +104,7 @@ describe('POST /api/mcp-keys', () => {
       label: 'Claude Desktop',
       scopes: ['mcp:search'],
       store_id: null,
+      store_name: null,
       created_at: '2026-05-06T07:08:09.000Z',
       last_used_at: null,
     })

@@ -14,6 +14,8 @@ export interface KeyRow {
   scopes?: readonly string[]
   /** The Store a store-scoped key is bound to. */
   store_id?: string | null
+  /** That Store's name, shown in place of `store_id` when there is one. */
+  store_name?: string | null
   created_at: string
   last_used_at: string | null
 }
@@ -307,7 +309,10 @@ export default function KeyManager<T>({ config, apiPath, initialKeys, toRow }: P
                     </td>
                   )}
                   {showStore && (
-                    <td className="px-4 py-3 text-sm font-mono text-gray-600">{k.store_id}</td>
+                    <td className="px-4 py-3 text-sm text-gray-600">
+                      {/* `||`, not `??`: an empty name falls back to the id too. */}
+                      {k.store_name || <span className="font-mono">{k.store_id}</span>}
+                    </td>
                   )}
                   <td className="px-4 py-3 text-sm text-gray-500">{formatDate(k.created_at)}</td>
                   <td className="px-4 py-3 text-sm text-gray-500">
