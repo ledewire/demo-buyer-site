@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { StrictMode } from 'react'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -58,6 +58,20 @@ async function renderBrowser({ first = page([]), bulkLicensable = true } = {}) {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled())
 }
 
+/** What the browser opens on, for the pinned today of 13 December 2026. */
+const OPENING = '/api/publications/pub-1/works?from=2026-09-13&to=2026-12-13&page_kind=article'
+
+/** Replaces the date range in the inputs; a blank date is left empty. */
+async function setDates(from: string, to: string) {
+  for (const [label, value] of [
+    ['From', from],
+    ['To', to],
+  ]) {
+    await userEvent.clear(screen.getByLabelText(label))
+    if (value) await userEvent.type(screen.getByLabelText(label), value)
+  }
+}
+
 /** The URLs the browser requested, in order. */
 const requested = () => vi.mocked(global.fetch).mock.calls.map(([url]) => url)
 
@@ -69,12 +83,113 @@ describe('WorksBrowser', () => {
     sessionStorage.clear()
     global.fetch = vi.fn()
     push.mockReset()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 13, 12) })
   })
 
-  it('lists the first page of works on open, with no filters', async () => {
-    await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
-    expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(requested()).toEqual(['/api/publications/pub-1/works'])
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  describe('opening filters', () => {
+    it('opens on the last three months of Articles, and shows them in the inputs', async () => {
+      await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
+      expect(requested()).toEqual([OPENING])
+      expect(screen.getByLabelText('From')).toHaveValue('2026-09-13')
+      expect(screen.getByLabelText('To')).toHaveValue('2026-12-13')
+      expect(screen.getByLabelText('Page kind')).toHaveValue('article')
+    })
+
+    it('sends no filters once the Buyer clears the dates and chooses All kinds', async () => {
+      await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
+      await userEvent.clear(screen.getByLabelText('From'))
+      await userEvent.clear(screen.getByLabelText('To'))
+      mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
+      await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'All kinds')
+      await screen.findByText('https://a.example/2')
+      mockFetchOnce(200, page([{ url: 'https://a.example/3', last_mod: null }]))
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      await screen.findByText('https://a.example/3')
+      expect(requested().at(-1)).toBe('/api/publications/pub-1/works')
+    })
+
+    it('reloads once without dates when the publication has none, and says so', async () => {
+      mockFetchOnce(200, page([], { date_filter: 'unsupported' }))
+      await renderBrowser({
+        first: page([{ url: 'https://a.example/1', last_mod: null }], {
+          date_filter: 'not_requested',
+          next_cursor: 'c2',
+        }),
+      })
+      expect(requested()).toEqual([OPENING, '/api/publications/pub-1/works?page_kind=article'])
+      expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
+      expect(screen.getByLabelText('From')).toHaveValue('')
+      expect(screen.getByLabelText('To')).toHaveValue('')
+      expect(screen.getByLabelText('Page kind')).toHaveValue('article')
+      expect(screen.getByText(/articles can't be filtered by date/i)).toBeInTheDocument()
+
+      mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('https://a.example/2')
+      expect(requested().at(-1)).toBe('/api/publications/pub-1/works?page_kind=article&cursor=c2')
+      expect(screen.getByText(/articles can't be filtered by date/i)).toBeInTheDocument()
+    })
+
+    it('never drops a date range the Buyer chose', async () => {
+      await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
+      mockFetchOnce(200, page([], { date_filter: 'unsupported' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      expect(
+        await screen.findByText(/articles without modification dates can't be included/i),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/ignored/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/can't be filtered by date/i)).not.toBeInTheDocument()
+      expect(requested()).toEqual([OPENING, OPENING])
+      expect(screen.getByLabelText('From')).toHaveValue('2026-09-13')
+    })
+  })
+
+  describe('Show all articles', () => {
+    it('is offered when nothing matches the filters, and clears both of them', async () => {
+      await renderBrowser()
+      expect(screen.getByText('No articles found.')).toBeInTheDocument()
+
+      mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
+      await userEvent.click(screen.getByRole('button', { name: 'Show all articles' }))
+      await screen.findByText('https://a.example/1')
+      expect(requested().at(-1)).toBe('/api/publications/pub-1/works')
+      expect(screen.getByLabelText('From')).toHaveValue('')
+      expect(screen.getByLabelText('To')).toHaveValue('')
+      expect(screen.getByLabelText('Page kind')).toHaveValue('')
+    })
+
+    it('is offered on an empty page with more pages behind it', async () => {
+      await renderBrowser({ first: page([], { next_cursor: 'c2' }) })
+      expect(
+        screen.getByText('No matching articles on this page — load more to keep looking.'),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Show all articles' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()
+    })
+
+    it('is not offered when no filter is set', async () => {
+      await renderBrowser()
+      mockFetchOnce(200, page([]))
+      await userEvent.click(screen.getByRole('button', { name: 'Show all articles' }))
+      await waitFor(() => expect(requested()).toHaveLength(2))
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Show all articles' })).not.toBeInTheDocument(),
+      )
+      expect(screen.getByText('No articles found.')).toBeInTheDocument()
+    })
+
+    it('puts the filters back when showing all fails', async () => {
+      await renderBrowser()
+      mockFetchOnce(429, { error: 'slow down' })
+      await userEvent.click(screen.getByRole('button', { name: 'Show all articles' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
+      expect(screen.getByLabelText('From')).toHaveValue('2026-09-13')
+      expect(screen.getByLabelText('Page kind')).toHaveValue('article')
+    })
   })
 
   it('keeps only the latest first-page load when the browser mounts twice', async () => {
@@ -104,6 +219,8 @@ describe('WorksBrowser', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading articles…')
     expect(screen.getByRole('button', { name: 'Find articles' })).toBeDisabled()
     expect(screen.getByLabelText('Page kind')).toBeDisabled()
+    expect(screen.getByLabelText('From')).toBeDisabled()
+    expect(screen.getByLabelText('To')).toBeDisabled()
 
     resolve({
       ok: true,
@@ -114,6 +231,7 @@ describe('WorksBrowser', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled()
     expect(screen.getByLabelText('Page kind')).toBeEnabled()
+    expect(screen.getByLabelText('From')).toBeEnabled()
   })
 
   it('says why the first page failed, and searching still works after', async () => {
@@ -127,7 +245,7 @@ describe('WorksBrowser', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('loads more after the first page with its cursor and no filters', async () => {
+  it('loads more after the first page with its cursor and the opening filters', async () => {
     await renderBrowser({
       first: page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
     })
@@ -135,17 +253,18 @@ describe('WorksBrowser', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?cursor=c2')
+    expect(requested().at(-1)).toBe(`${OPENING}&cursor=c2`)
   })
 
   it('searches with the date range and lists works', async () => {
     await renderBrowser()
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: '2026-01-05T00:00:00Z' }]))
-    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
-    await userEvent.type(screen.getByLabelText('To'), '2026-01-31')
+    await setDates('2026-01-01', '2026-01-31')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     expect(await screen.findByText('https://a.example/1')).toBeInTheDocument()
-    expect(requested()).toContain('/api/publications/pub-1/works?from=2026-01-01&to=2026-01-31')
+    expect(requested().at(-1)).toBe(
+      '/api/publications/pub-1/works?from=2026-01-01&to=2026-01-31&page_kind=article',
+    )
   })
 
   it("shows each work's page kind and topics as readable labels", async () => {
@@ -168,9 +287,11 @@ describe('WorksBrowser', () => {
   it('reloads with the chosen page kind as soon as it changes', async () => {
     await renderBrowser()
     mockFetchOnce(200, page([{ url: 'https://a.example/1', last_mod: null }]))
-    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
+    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Media')
     await screen.findByText('https://a.example/1')
-    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?page_kind=article')
+    expect(requested().at(-1)).toBe(
+      '/api/publications/pub-1/works?from=2026-09-13&to=2026-12-13&page_kind=media',
+    )
   })
 
   it('changing the page kind after a search reloads from the first page', async () => {
@@ -188,25 +309,23 @@ describe('WorksBrowser', () => {
       page([{ url: 'https://a.example/9', last_mod: null }], { next_cursor: 'c9' }),
     )
     mockFetchOnce(200, page([{ url: 'https://a.example/10', last_mod: null }]))
-    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
+    await setDates('2026-01-01', '')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await screen.findByText('https://a.example/1')
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     await screen.findByText('https://a.example/2')
 
-    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
+    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Media')
 
     expect(await screen.findByText('https://a.example/9')).toBeInTheDocument()
-    expect(requested().at(-1)).toBe(
-      '/api/publications/pub-1/works?from=2026-01-01&page_kind=article',
-    )
+    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?from=2026-01-01&page_kind=media')
     expect(screen.queryByText('https://a.example/1')).not.toBeInTheDocument()
     expect(screen.queryByText('https://a.example/2')).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/10')).toBeInTheDocument()
     expect(requested().at(-1)).toBe(
-      '/api/publications/pub-1/works?from=2026-01-01&page_kind=article&cursor=c9',
+      '/api/publications/pub-1/works?from=2026-01-01&page_kind=media&cursor=c9',
     )
   })
 
@@ -231,10 +350,10 @@ describe('WorksBrowser', () => {
     await renderBrowser({ first: page([{ url: 'https://a.example/1', last_mod: null }]) })
     mockFetchOnce(429, { error: 'slow down' })
 
-    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Article')
+    await userEvent.selectOptions(screen.getByLabelText('Page kind'), 'Media')
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i)
-    expect(screen.getByLabelText('Page kind')).toHaveValue('')
+    expect(screen.getByLabelText('Page kind')).toHaveValue('article')
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
   })
 
@@ -289,14 +408,16 @@ describe('WorksBrowser', () => {
       page([{ url: 'https://a.example/1', last_mod: null }], { next_cursor: 'c2' }),
     )
     mockFetchOnce(200, page([{ url: 'https://a.example/2', last_mod: null }]))
-    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
+    await setDates('2026-01-01', '')
     await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
     await screen.findByText('https://a.example/1')
     await userEvent.clear(screen.getByLabelText('From'))
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
-    expect(requested().at(-1)).toBe('/api/publications/pub-1/works?from=2026-01-01&cursor=c2')
+    expect(requested().at(-1)).toBe(
+      '/api/publications/pub-1/works?from=2026-01-01&page_kind=article&cursor=c2',
+    )
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 
@@ -314,19 +435,7 @@ describe('WorksBrowser', () => {
     expect(await screen.findByText('https://a.example/2')).toBeInTheDocument()
     expect(screen.getByText('https://a.example/1')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(requested().slice(-2)).toEqual([
-      '/api/publications/pub-1/works?cursor=c2',
-      '/api/publications/pub-1/works?cursor=c2',
-    ])
-  })
-
-  it('notes when the date range is unsupported', async () => {
-    await renderBrowser()
-    mockFetchOnce(200, page([], { date_filter: 'unsupported' }))
-    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
-    await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
-    expect(await screen.findByText(/date range was ignored/i)).toBeInTheDocument()
-    expect(screen.getByText('No articles found.')).toBeInTheDocument()
+    expect(requested().slice(-2)).toEqual([`${OPENING}&cursor=c2`, `${OPENING}&cursor=c2`])
   })
 
   it('disables selection for publications that are not bulk licensable', async () => {
@@ -387,8 +496,8 @@ describe('WorksBrowser', () => {
 
       await waitFor(() => expect(push).toHaveBeenCalledWith('/exports/acq-1'))
       expect(requested().slice(1)).toEqual([
-        '/api/publications/pub-1/works?cursor=c2',
-        '/api/publications/pub-1/works?cursor=c3',
+        `${OPENING}&cursor=c2`,
+        `${OPENING}&cursor=c3`,
         '/api/purchases/matches',
         '/api/exports',
       ])
@@ -435,7 +544,7 @@ describe('WorksBrowser', () => {
 
     it('uses the filters the rows came from, not unsearched edits to them', async () => {
       await renderBrowser()
-      await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
+      await setDates('2026-01-01', '')
       mockFetchOnce(200, FIRST.first)
       await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
       await screen.findByText('https://a.example/1')
@@ -444,7 +553,9 @@ describe('WorksBrowser', () => {
       mockQuote()
       await quoteAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
-      expect(requested()).toContain('/api/publications/pub-1/works?from=2026-01-01&cursor=c2')
+      expect(requested()).toContain(
+        '/api/publications/pub-1/works?from=2026-01-01&page_kind=article&cursor=c2',
+      )
     })
 
     it('sends only URLs matching "Filter by URL", from every page', async () => {
@@ -522,7 +633,7 @@ describe('WorksBrowser', () => {
       await quoteAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
       expect(requested()).toEqual([
-        '/api/publications/pub-1/works?cursor=c3',
+        `${OPENING}&cursor=c3`,
         '/api/purchases/matches',
         '/api/exports',
       ])
@@ -558,7 +669,7 @@ describe('WorksBrowser', () => {
       mockQuote()
       await quoteAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
-      expect(requested().at(-3)).toBe('/api/publications/pub-1/works?cursor=c3')
+      expect(requested().at(-3)).toBe(`${OPENING}&cursor=c3`)
       expect(exported()[0]).toHaveLength(3)
     })
 
@@ -584,10 +695,7 @@ describe('WorksBrowser', () => {
       await quoteAll()
       expect(await screen.findByText(/waiting 1 second/i)).toBeInTheDocument()
       await waitFor(() => expect(push).toHaveBeenCalled(), { timeout: 3000 })
-      expect(requested().slice(1, 3)).toEqual([
-        '/api/publications/pub-1/works?cursor=c2',
-        '/api/publications/pub-1/works?cursor=c2',
-      ])
+      expect(requested().slice(1, 3)).toEqual([`${OPENING}&cursor=c2`, `${OPENING}&cursor=c2`])
     })
 
     it('waits a minute when the rate limit does not say, and can be stopped', async () => {
@@ -615,7 +723,7 @@ describe('WorksBrowser', () => {
       mockQuote()
       await quoteAll()
       await waitFor(() => expect(push).toHaveBeenCalled())
-      expect(requested().at(-3)).toBe('/api/publications/pub-1/works?cursor=c3')
+      expect(requested().at(-3)).toBe(`${OPENING}&cursor=c3`)
       expect(exported()).toEqual([['https://a.example/1', 'https://a.example/2']])
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
@@ -751,7 +859,7 @@ describe('WorksBrowser', () => {
       expect(asked()[0]).toMatch(/only the first 10,000/i)
       expect(asked()[0]).toMatch(/without modification dates/)
       expect(asked()[0]).toMatch(/already bought 3/)
-      expect(requested()).not.toContain('/api/publications/pub-1/works?cursor=c3')
+      expect(requested()).not.toContain(`${OPENING}&cursor=c3`)
       expect(exported()[0]).toHaveLength(10_000)
     })
 
