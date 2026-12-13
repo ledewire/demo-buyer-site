@@ -63,7 +63,7 @@ export function useQuoteAll(reader: ResultReader, onError: (message: string) => 
   // Leaving the page stops it.
   useEffect(() => () => running.current?.abort(), [])
 
-  // Stops the quote, and with it the reading it waited on; what was read stays counted.
+  // Stops the quote, and with it the reading it waited on; the pages read before stay counted.
   const stop = useCallback(() => {
     running.current?.abort()
     setPhase(null)

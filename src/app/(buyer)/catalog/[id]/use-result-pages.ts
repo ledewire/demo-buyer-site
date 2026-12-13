@@ -40,7 +40,9 @@ export function countLabel(count: number, status: ReadStatus): string {
     case 'done':
       return articles(count)
     case 'capped':
-      return `${formatCount(Math.min(count, MAX_EXPORT_URLS))}+ articles`
+      // Past what an export holds; fewer, after "Filter by URL" narrows them, may be short of all.
+      if (count > MAX_EXPORT_URLS) return `${formatCount(MAX_EXPORT_URLS)}+ articles`
+      return `${formatCount(count)}+ articles so far`
     default:
       return `${formatCount(count)}+ articles so far`
   }
@@ -52,7 +54,7 @@ export function matchingCount(urls: string[], urlFilter: string): number {
 }
 
 /** What the first page of a result set holds, and where the next one starts. */
-export function firstPages(page: PublicationWorkListResponse): ResultPages {
+function firstPages(page: PublicationWorkListResponse): ResultPages {
   return withPage({ urls: [], cursor: null, undated: false }, page)
 }
 
@@ -95,6 +97,8 @@ interface ResultSet {
   controller: AbortController
   /** Resolves to the message of the failure it stopped on, or null. */
   loop: Promise<string | null> | null
+  /** Stops the loop, as soon as its quote stops; it also stops with the result set. */
+  loopController: AbortController | null
   /** The "Filter by URL" text of a quote waiting on the reading; null when none is. */
   quoteUrlFilter: string | null
 }
@@ -141,13 +145,21 @@ export function useResultPages(publicationId: string) {
     set.read.set(cursor, page)
   }
 
-  async function readPages(set: ResultSet): Promise<string | null> {
-    const { signal } = set.controller
+  /** Shows where `set` stands once its loop stopped, unless newer results replaced it. */
+  function stopped(set: ResultSet): null {
+    if (currentSet.current === set) show(set, restingStatus(set))
+    return null
+  }
+
+  async function readPages(set: ResultSet, signal: AbortSignal): Promise<string | null> {
     while (wantsNextPage(set)) {
       show(set, { name: 'reading' })
       const cursor = set.pages.cursor!
-      const result = await requestPage(publicationId, set.filters, cursor, signal)
-      if (signal.aborted) return null
+      const result = await Promise.race([
+        requestPage(publicationId, set.filters, cursor, signal),
+        aborted(signal).then(() => null),
+      ])
+      if (!result || signal.aborted) return stopped(set)
       if ('error' in result) {
         if (result.retryAfter === undefined) {
           show(set, { name: 'failed' })
@@ -155,7 +167,7 @@ export function useResultPages(publicationId: string) {
         }
         show(set, { name: 'reading', waitSeconds: result.retryAfter })
         await wait(result.retryAfter, signal)
-        if (signal.aborted) return null
+        if (signal.aborted) return stopped(set)
         continue
       }
       addPage(set, cursor, result.page)
@@ -167,7 +179,10 @@ export function useResultPages(publicationId: string) {
   /** Starts the reading loop for `set`, or returns the one already running. */
   function loopFor(set: ResultSet): Promise<string | null> {
     if (set.loop) return set.loop
-    const loop = readPages(set).finally(() => {
+    const controller = new AbortController()
+    set.controller.signal.addEventListener('abort', () => controller.abort())
+    set.loopController = controller
+    const loop = readPages(set, controller.signal).finally(() => {
       if (set.loop === loop) set.loop = null
     })
     set.loop = loop
@@ -187,6 +202,7 @@ export function useResultPages(publicationId: string) {
       read: new Map(),
       controller: new AbortController(),
       loop: null,
+      loopController: null,
       quoteUrlFilter: null,
     }
     currentSet.current = set
@@ -205,7 +221,7 @@ export function useResultPages(publicationId: string) {
   }
 
   /** The page a quote read with `cursor`, if one did; else null. */
-  function readPage(cursor: string): PublicationWorkListResponse | null {
+  function pageReadByQuote(cursor: string): PublicationWorkListResponse | null {
     return currentSet.current?.read.get(cursor) ?? null
   }
 
@@ -227,6 +243,8 @@ export function useResultPages(publicationId: string) {
       return error ? { error } : { pages: set.pages }
     } finally {
       set.quoteUrlFilter = null
+      // A stopped quote stops its reading too, mid-page or mid-wait.
+      if (signal.aborted) set.loopController?.abort()
     }
   }
 
@@ -237,7 +255,7 @@ export function useResultPages(publicationId: string) {
     status: state?.status ?? null,
     reset,
     extend,
-    readPage,
+    pageReadByQuote,
     readFor,
   }
 }

@@ -58,6 +58,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const fillController = useRef<AbortController | null>(null)
   useEffect(() => () => fillController.current?.abort(), [])
 
+  function stopFilling() {
+    fillController.current?.abort()
+    setFilling(false)
+  }
+
   const reader = useResultPages(publicationId)
   const quoteAll = useQuoteAll(reader, setError)
   const quotingAll = quoteAll.step !== null
@@ -121,7 +126,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
   /** Loads a page of works, and fills the screen after a first one; resolves to whether it loaded. */
   async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
-    if (!cursor) fillController.current?.abort()
+    if (!cursor) stopFilling()
     setError(null)
     setLoading(true)
     const result = await requestPage(publicationId, filters, cursor)
@@ -164,7 +169,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   // page.
   function handleLoadMore() {
     if (!nextCursor) return
-    const read = reader.readPage(nextCursor)
+    const read = reader.pageReadByQuote(nextCursor)
     if (!read) {
       load(loadedFilters, nextCursor)
       return
@@ -175,7 +180,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
   // The quote reads every page itself, so filling the screen first would only race it.
   function handleQuoteAll() {
-    fillController.current?.abort()
+    stopFilling()
     setError(null)
     quoteAll.run(filter)
   }
@@ -364,9 +369,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             <div className="py-8 text-center text-sm space-y-2">
               <p className="text-gray-500">
                 {/* A page_kind filter runs per catalog page, so an empty page isn't the end. */}
-                {nextCursor
-                  ? 'No matching articles on this page — load more to keep looking.'
-                  : 'No articles found.'}
+                {filling
+                  ? 'Looking for matching articles…'
+                  : nextCursor
+                    ? 'No matching articles on this page — load more to keep looking.'
+                    : 'No articles found.'}
               </p>
               {isFiltered(loadedFilters) && (
                 <button

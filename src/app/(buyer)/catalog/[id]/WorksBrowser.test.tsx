@@ -63,7 +63,7 @@ const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
 
 /**
  * Renders the browser and waits for the first page it loads on open, which answers `first`. The
- * pages after it, which it reads in the background to count the articles, answer `rest`.
+ * pages after it, which it reads to fill a short first screen, answer `rest`.
  */
 async function renderBrowser({
   first = page([]),
@@ -227,6 +227,13 @@ describe('WorksBrowser', () => {
       expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled()
     })
 
+    it('says it is still looking while an empty first screen fills', async () => {
+      mockFetchOnce(200, page([], { next_cursor: 'c2' }))
+      mount()
+      expect(await screen.findByText('Looking for matching articles…')).toBeInTheDocument()
+      expect(screen.queryByText(/load more to keep looking/)).not.toBeInTheDocument()
+    })
+
     it('stops filling at the last page, where the count is final', async () => {
       await renderBrowser({
         first: page([], { next_cursor: 'c2' }),
@@ -335,16 +342,15 @@ describe('WorksBrowser', () => {
 
       it('adds what the quote read; Stop keeps "so far", and Load more reuses its page', async () => {
         await renderBrowser({ first: page(many(20), { next_cursor: 'c2' }) })
-        const later = mockFetchLater(page([work('x')], { next_cursor: 'c3' }))
+        mockFetchOnce(200, page([work('x')], { next_cursor: 'c3' }))
         await quoteAll()
+        await screen.findByText(/21 articles found so far/)
         await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
-        later()
         expect(await screen.findByText('21+ articles so far')).toBeInTheDocument()
-        await settle()
 
         await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
         expect(await screen.findByText('https://a.example/x')).toBeInTheDocument()
-        expect(requested()).toEqual([OPENING, `${OPENING}&cursor=c2`])
+        expect(requested()).toEqual([OPENING, `${OPENING}&cursor=c2`, `${OPENING}&cursor=c3`])
       })
 
       it('stops filling the screen, and reads the pages itself', async () => {
@@ -356,6 +362,34 @@ describe('WorksBrowser', () => {
         await waitFor(() =>
           expect(requested()).toEqual([OPENING, `${OPENING}&cursor=c2`, `${OPENING}&cursor=c2`]),
         )
+      })
+
+      it('stops reading at once on Stop, and Load more then asks for the page itself', async () => {
+        await renderBrowser({ first: page(many(20), { next_cursor: 'c2' }) })
+        const late = mockFetchLater(page([work('late')]))
+        await quoteAll()
+        await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+        expect(vi.mocked(global.fetch).mock.calls[1][1]!.signal!.aborted).toBe(true)
+
+        mockFetchOnce(200, page([work('more')]))
+        await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+        expect(await screen.findByText('21 articles')).toBeInTheDocument()
+        late()
+        await settle()
+        expect(screen.getByText('21 articles')).toBeInTheDocument()
+        expect(screen.queryByText('https://a.example/late')).not.toBeInTheDocument()
+      })
+
+      it('keeps "so far" when Filter by URL narrows a capped count', async () => {
+        vi.spyOn(window, 'confirm').mockReturnValue(false)
+        await renderBrowser({ first: page(many(20), { next_cursor: 'c2' }) })
+        mockFetchOnce(200, page(many(10_000, 'b'), { next_cursor: 'c3' }))
+        mockFetchOnce(200, { count: 0 })
+        await quoteAll()
+        await screen.findByText('10,000+ articles')
+        await waitFor(() => expect(screen.getByLabelText('Filter by URL')).toBeEnabled())
+        await userEvent.type(screen.getByLabelText('Filter by URL'), 'many/')
+        expect(screen.getByText('20+ articles so far')).toBeInTheDocument()
       })
 
       it('says 10,000+ once the quote stops at more than an export can hold', async () => {
@@ -834,13 +868,11 @@ describe('WorksBrowser', () => {
 
     it('stops the quote, keeps what it read, then quotes on from there', async () => {
       await renderBrowser(FULL)
-      const answer = mockFetchLater(page([work('news/2')], { next_cursor: 'c3' }))
+      mockFetchOnce(200, page([work('news/2')], { next_cursor: 'c3' }))
       await quoteAll()
-      await screen.findByText(/21 articles found so far/)
+      await screen.findByText(/22 articles found so far/)
       await stop()
       expect(screen.queryByText(/found so far/)).not.toBeInTheDocument()
-
-      answer()
       expect(await screen.findByText('22+ articles so far')).toBeInTheDocument()
       expect(exported()).toEqual([])
 
@@ -875,7 +907,7 @@ describe('WorksBrowser', () => {
       expect(exported()).toEqual([['https://a.example/new']])
     })
 
-    it('continues from pages loaded after the count stopped', async () => {
+    it('continues from pages loaded after filling the screen stopped', async () => {
       mockFetchOnce(200, FIRST.first)
       mockFetchOnce(500, { error: 'boom' })
       mount()

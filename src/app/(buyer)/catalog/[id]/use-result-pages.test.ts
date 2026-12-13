@@ -23,7 +23,7 @@ describe('countLabel', () => {
 
   it('says how many match at least when reading stopped short of the end', () => {
     // A URL filter can leave fewer than 10,000 matching among what was read.
-    expect(countLabel(2500, { name: 'capped' })).toBe('2,500+ articles')
+    expect(countLabel(2500, { name: 'capped' })).toBe('2,500+ articles so far')
   })
 
   it('keeps "so far" when reading failed', () => {
