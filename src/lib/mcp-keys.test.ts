@@ -55,6 +55,7 @@ describe('toMcpKeyRow', () => {
         can_search: true,
         can_manage_content: true,
         store_id: 'store-1',
+        store_name: 'Daily Planet',
         created_at: '2026-01-02T00:00:00Z',
         last_used_at: '2026-02-03T00:00:00Z',
       }),
@@ -64,6 +65,7 @@ describe('toMcpKeyRow', () => {
       key: 'mcp_abc',
       scopes: ['mcp:search', 'mcp:manage_content'],
       store_id: 'store-1',
+      store_name: 'Daily Planet',
       created_at: '2026-01-02T00:00:00Z',
       last_used_at: '2026-02-03T00:00:00Z',
     })
@@ -79,6 +81,7 @@ describe('toMcpKeyRow', () => {
       created_at: '2026-01-02T00:00:00Z',
     })
     expect(row.store_id).toBeNull()
+    expect(row.store_name).toBeNull()
     expect(row.last_used_at).toBeNull()
   })
 })

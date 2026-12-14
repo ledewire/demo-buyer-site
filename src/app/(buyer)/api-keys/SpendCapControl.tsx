@@ -3,23 +3,10 @@
 import { useState } from 'react'
 import type { UserSpendCap } from '@ledewire/node'
 import { formatCents } from '@/lib/format'
-import { INVALID_CAP_MESSAGE, parseCapCents } from '@/lib/spend-cap'
+import { INVALID_CAP_MESSAGE, formatResetTime, parseCapCents } from '@/lib/spend-cap'
 
 interface Props {
   initialSpendCap: UserSpendCap
-}
-
-/**
- * The instant the spend window rolls, as a clock time in the window's own timezone. The zone
- * is explicit, so the server render and the browser agree whatever the viewer's locale.
- */
-function resetTime({ resets_at, spend_window_timezone }: UserSpendCap): string {
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: spend_window_timezone,
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  }).format(new Date(resets_at))
 }
 
 /**
@@ -129,7 +116,7 @@ export default function SpendCapControl({ initialSpendCap }: Props) {
         </form>
       )}
       <p className="text-xs text-gray-500">
-        {`Today's budget resets at ${resetTime(spendCap)} (${spendCap.spend_window_timezone}).`}
+        {`Today's budget resets at ${formatResetTime(spendCap)} (${spendCap.spend_window_timezone}).`}
       </p>
     </section>
   )

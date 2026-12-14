@@ -42,6 +42,8 @@ export interface McpKeyRow {
   scopes: string[]
   /** The Store a store-scoped key (one OAuth minted for a seller) is bound to. */
   store_id: string | null
+  /** That Store's name; null when the key has no Store, or the Store has no name. */
+  store_name: string | null
   created_at: string
   last_used_at: string | null
 }
@@ -53,6 +55,7 @@ export function toMcpKeyRow(key: McpApiKey): McpKeyRow {
     key: key.key,
     scopes: mcpKeyScopes(key),
     store_id: key.store_id ?? null,
+    store_name: key.store_name ?? null,
     created_at: key.created_at,
     last_used_at: key.last_used_at ?? null,
   }

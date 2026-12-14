@@ -13,6 +13,7 @@ function makeKey(overrides: Partial<McpKeyRow> = {}): McpKeyRow {
     key: 'mcp_abc',
     scopes: ['mcp:search'],
     store_id: null,
+    store_name: null,
     created_at: '2026-03-01T12:00:00Z',
     last_used_at: null,
     ...overrides,
@@ -62,7 +63,26 @@ describe('McpKeyManager', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the store binding of a store-scoped key, and nothing for one without', () => {
+  it('names the Store a store-scoped key is bound to, in the body font', () => {
+    renderManager([
+      makeKey(),
+      makeKey({ id: 'k-2', label: 'seller', store_id: 'store-123', store_name: 'Daily Planet' }),
+    ])
+    const table = screen.getByRole('table', { name: 'MCP keys' })
+    const [, claude, seller] = within(table).getAllByRole('row')
+    const name = within(seller).getByText('Daily Planet')
+    expect(name).not.toHaveClass('font-mono')
+    expect(within(seller).queryByText('store-123')).not.toBeInTheDocument()
+    expect(within(claude).queryByText('Daily Planet')).not.toBeInTheDocument()
+  })
+
+  it('leaves out the Store column when no key is bound to a Store', () => {
+    renderManager([makeKey()])
+    const table = screen.getByRole('table', { name: 'MCP keys' })
+    expect(within(table).queryByRole('columnheader', { name: 'Store' })).not.toBeInTheDocument()
+  })
+
+  it('shows the store id of a store-scoped key, and nothing for one without, when the Store has no name', () => {
     renderManager([
       makeKey(),
       makeKey({

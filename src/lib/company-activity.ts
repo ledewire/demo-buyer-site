@@ -1,6 +1,8 @@
 import type { CompanyPurchaseList, CompanySpendList } from '@ledewire/node'
 import { createPageClient } from './ledewire'
 
+type Client = Awaited<ReturnType<typeof createPageClient>>
+
 /**
  * An inclusive range of `YYYY-MM-DD` days, as the Company report filters take it.
  * A type alias, not an interface, so it satisfies the filters' index signature.
@@ -120,26 +122,43 @@ export async function getCompanyActivity(
 }
 
 /**
- * The Company's spend and purchase count today, over 7 days and over 30 days,
- * in the Company's days. Company-wide: it takes no member or date filter. One
+ * The Company's spend and purchase count over one window: one
  * `company.spend.list` and one single-row `company.purchases.list` (for its
- * `pagination.total`) per window.
+ * `pagination.total`).
+ */
+async function totalsIn(client: Client, window: DayWindow): Promise<WindowTotals> {
+  const [spend, purchases] = await Promise.all([
+    client.company.spend.list(window),
+    client.company.purchases.list({ ...window, per_page: 1 }),
+  ])
+  return windowTotals(spend, purchases)
+}
+
+/**
+ * The Company's spend and purchase count today, over 7 days and over 30 days,
+ * in the Company's days. Company-wide: it takes no member or date filter.
  */
 export async function getCompanyTotals(now: Date = new Date()): Promise<CompanyTotals> {
   const { client, windows } = await companyWindows(now)
-  const totalsIn = async (window: DayWindow) =>
-    windowTotals(
-      ...(await Promise.all([
-        client.company.spend.list(window),
-        client.company.purchases.list({ ...window, per_page: 1 }),
-      ])),
-    )
   const [today, last7, last30] = await Promise.all([
-    totalsIn(windows.today),
-    totalsIn(windows.last7),
-    totalsIn(windows.last30),
+    totalsIn(client, windows.today),
+    totalsIn(client, windows.last7),
+    totalsIn(client, windows.last30),
   ])
   return { today, last7, last30 }
+}
+
+/**
+ * The Company's spend and purchase count over the last 30 days, as
+ * `getCompanyTotals` gives them, in the days of `timeZone`: the caller's own
+ * spend window timezone, already read. Reads only that window.
+ */
+export async function getCompanyLast30Totals(
+  timeZone: string,
+  now: Date = new Date(),
+): Promise<WindowTotals> {
+  const client = await createPageClient()
+  return totalsIn(client, activityWindows(timeZone, now).last30)
 }
 
 /** One member's spend of the Company's money over each activity window, in cents. */

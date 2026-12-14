@@ -27,6 +27,7 @@ export function makeResult(
     citation_count: null,
     publication: null,
     filing: null,
+    earnings_call: null,
     ...overrides,
   }
 }
