@@ -114,6 +114,11 @@ export async function requestOpeningPage(
   }
 }
 
+/** A short first screen of new results is filled from the pages after it until it has this many works… */
+export const FIRST_SCREEN_WORKS = 20
+/** …or has read this many pages, whichever comes first. */
+export const FIRST_SCREEN_PAGES = 5
+
 /** Whether a work's URL contains the "Filter by URL" text; blank text keeps every URL. */
 export function urlMatches(url: string, text: string): boolean {
   return url.toLowerCase().includes(text.trim().toLowerCase())

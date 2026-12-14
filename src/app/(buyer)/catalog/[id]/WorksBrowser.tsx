@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { PublicationWork, PublicationWorkListResponse } from '@ledewire/node'
 import { useExportSelection } from '@/lib/export-selection'
@@ -8,7 +8,10 @@ import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
+import { countLabel, isFinal, matchingCount, useResultPages } from './use-result-pages'
 import {
+  FIRST_SCREEN_PAGES,
+  FIRST_SCREEN_WORKS,
   NO_FILTERS,
   isFiltered,
   openingFilters,
@@ -43,18 +46,25 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const [filter, setFilter] = useState('')
   // True from the start: the first page loads on open.
   const [loading, setLoading] = useState(true)
-  // How many pages of these results are loaded, and whether any of them left articles out for
-  // having no modification dates.
-  const [pagesLoaded, setPagesLoaded] = useState(0)
-  const [undated, setUndated] = useState(false)
   // Whether these results opened without the opening date range, because the publication has no
-  // modification dates. Unlike `undated`, the Buyer chose no range here: the page dropped its own.
+  // modification dates. The Buyer chose no range here: the page dropped its own.
   const [datesDropped, setDatesDropped] = useState(false)
   // Whether the opening page's answer is in; until then the filters are locked.
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Reading the pages after a short first page, so new results don't open on an empty screen. New
+  // results, a quote or leaving the page stop it.
+  const [filling, setFilling] = useState(false)
+  const fillController = useRef<AbortController | null>(null)
+  useEffect(() => () => fillController.current?.abort(), [])
 
-  const quoteAll = useQuoteAll(publicationId, setError)
+  function stopFilling() {
+    fillController.current?.abort()
+    setFilling(false)
+  }
+
+  const reader = useResultPages(publicationId)
+  const quoteAll = useQuoteAll(reader, setError)
   const quotingAll = quoteAll.step !== null
 
   /** Puts a loaded page (or its failure) on screen; returns whether it loaded. */
@@ -69,13 +79,42 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setNextCursor(page.next_cursor)
     setDateFilter(page.date_filter)
     setLoadedFilters(filters)
-    setPagesLoaded((n) => (cursor ? n + 1 : 1))
-    const pageUndated = page.date_filter === 'unsupported'
-    setUndated((prev) => (cursor ? prev || pageUndated : pageUndated))
-    if (!cursor) setDatesDropped(false)
-    // Different results: what was gathered from the old ones doesn't belong to them.
-    if (!cursor) quoteAll.discard()
+    if (cursor) {
+      reader.extend(cursor, page)
+    } else {
+      // New results: count them from their first page, and stop counting the old ones.
+      setDatesDropped(false)
+      reader.reset(page, filters)
+    }
     return true
+  }
+
+  /**
+   * Shows the pages after `first`, a new result set's first page loaded with `filters`, one at a
+   * time, until the screen holds enough works or enough pages were read. A failed page stops it,
+   * leaving "Load more" to ask for that page again.
+   */
+  async function fill(first: PublicationWorkListResponse, filters: WorksFilters) {
+    const controller = new AbortController()
+    fillController.current = controller
+    let works = first.works.length
+    let pages = 1
+    let cursor = first.next_cursor
+    if (!cursor || works >= FIRST_SCREEN_WORKS) return
+    setFilling(true)
+    try {
+      while (cursor && works < FIRST_SCREEN_WORKS && pages < FIRST_SCREEN_PAGES) {
+        const result = await requestPage(publicationId, filters, cursor, controller.signal)
+        if (controller.signal.aborted) return
+        showResult(result, filters, cursor)
+        if ('error' in result) return
+        works += result.page.works.length
+        pages += 1
+        cursor = result.page.next_cursor
+      }
+    } finally {
+      if (fillController.current === controller) setFilling(false)
+    }
   }
 
   /** Puts `filters` in the date and page kind inputs. */
@@ -85,11 +124,15 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     setPageKind(filters.pageKind)
   }
 
-  /** Loads a page of works; resolves to whether it loaded. */
+  /** Loads a page of works, and fills the screen after a first one; resolves to whether it loaded. */
   async function load(filters: WorksFilters, cursor?: string): Promise<boolean> {
+    if (!cursor) stopFilling()
     setError(null)
     setLoading(true)
-    return showResult(await requestPage(publicationId, filters, cursor), filters, cursor)
+    const result = await requestPage(publicationId, filters, cursor)
+    const loaded = showResult(result, filters, cursor)
+    if (loaded && !cursor && 'page' in result) fill(result.page, filters)
+    return loaded
   }
 
   // Puts the opening page on screen, with the filters it was loaded with in the inputs; their
@@ -97,7 +140,9 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const showFirstPage = useEffectEvent(({ result, filters, datesDropped }: OpeningPage) => {
     setOpened(true)
     setInputs(filters)
-    if (showResult(result, filters)) setDatesDropped(datesDropped)
+    if (!showResult(result, filters) || !('page' in result)) return
+    setDatesDropped(datesDropped)
+    fill(result.page, filters)
   })
 
   // Opens on the last three months of articles, the results Buyers mostly want; `loading` starts
@@ -120,18 +165,24 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     load({ from, to, pageKind })
   }
 
-  function handleQuoteAll() {
+  // Shows the next page, from what a quote read when one has, so the two don't ask for the same
+  // page.
+  function handleLoadMore() {
+    if (!nextCursor) return
+    const read = reader.pageReadByQuote(nextCursor)
+    if (!read) {
+      load(loadedFilters, nextCursor)
+      return
+    }
     setError(null)
-    quoteAll.run(
-      {
-        pagesRead: pagesLoaded,
-        urls: (works ?? []).map((w) => w.url),
-        cursor: nextCursor,
-        undated,
-      },
-      loadedFilters,
-      filter,
-    )
+    showResult({ page: read }, loadedFilters, nextCursor)
+  }
+
+  // The quote reads every page itself, so filling the screen first would only race it.
+  function handleQuoteAll() {
+    stopFilling()
+    setError(null)
+    quoteAll.run(filter)
   }
 
   // Once results are showing, a new kind reloads them from the first page (no
@@ -154,6 +205,24 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   const shown = useMemo(() => {
     return (works ?? []).filter((w) => urlMatches(w.url, filter))
   }, [works, filter])
+
+  // How many articles read so far match "Filter by URL"; typing in it asks for nothing new.
+  const matched = useMemo(
+    () => (reader.pages ? matchingCount(reader.pages.urls, filter) : 0),
+    [reader.pages, filter],
+  )
+  const countText = reader.status && countLabel(matched, reader.status)
+
+  // Screen readers hear the count once per result set, when it is final; not on every page read,
+  // nor on every key typed in "Filter by URL" after.
+  const finalId = isFinal(reader.status) ? reader.id : null
+  const [announced, setAnnounced] = useState<{ id: number | null; text: string }>({
+    id: null,
+    text: '',
+  })
+  if (finalId !== null && finalId !== announced.id) {
+    setAnnounced({ id: finalId, text: `${countText} match` })
+  }
 
   const toSelected = (w: PublicationWork) => ({ url: w.url, publicationId, publicationName })
   const selectedHere = selection.items.filter((w) => w.publicationId === publicationId).length
@@ -223,6 +292,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
         </fieldset>
       </form>
 
+      {/* On the page from the start, so a count that is final when the list first shows is heard. */}
+      <p className="sr-only" aria-live="polite">
+        {announced.text}
+      </p>
+
       {error && (
         <p
           role="alert"
@@ -248,6 +322,7 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
       {works && (
         <>
+          {countText && <p className="text-sm font-medium text-gray-700">{countText}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               type="search"
@@ -294,9 +369,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
             <div className="py-8 text-center text-sm space-y-2">
               <p className="text-gray-500">
                 {/* A page_kind filter runs per catalog page, so an empty page isn't the end. */}
-                {nextCursor
-                  ? 'No matching articles on this page — load more to keep looking.'
-                  : 'No articles found.'}
+                {filling
+                  ? 'Looking for matching articles…'
+                  : nextCursor
+                    ? 'No matching articles on this page — load more to keep looking.'
+                    : 'No articles found.'}
               </p>
               {isFiltered(loadedFilters) && (
                 <button
@@ -378,11 +455,11 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
           {nextCursor && (
             <button
               type="button"
-              onClick={() => load(loadedFilters, nextCursor)}
-              disabled={loading || quotingAll}
+              onClick={handleLoadMore}
+              disabled={loading || filling || quotingAll}
               className="px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
             >
-              {loading ? 'Loading…' : 'Load more'}
+              {loading || filling ? 'Loading…' : 'Load more'}
             </button>
           )}
         </>
