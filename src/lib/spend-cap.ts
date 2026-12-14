@@ -1,3 +1,5 @@
+import type { UserSpendCap } from '@ledewire/node'
+
 /** The largest daily spend cap the API accepts, in cents (a signed 32-bit integer). */
 export const MAX_CAP_CENTS = 2_147_483_647
 
@@ -25,4 +27,20 @@ export function parseCapCents(draft: string | undefined): number | null {
   if (!Number.isFinite(dollars) || dollars < 0) return null
   const cents = Math.round(dollars * 100)
   return isCapCents(cents) ? cents : null
+}
+
+/**
+ * The instant the spend window rolls, as a clock time in the window's own timezone. The zone
+ * is explicit, so the server render and the browser agree whatever the viewer's locale.
+ */
+export function formatResetTime({
+  resets_at,
+  spend_window_timezone,
+}: Pick<UserSpendCap, 'resets_at' | 'spend_window_timezone'>): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: spend_window_timezone,
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(new Date(resets_at))
 }

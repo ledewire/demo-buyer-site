@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isCapCents, parseCapCents } from './spend-cap'
+import { formatResetTime, isCapCents, parseCapCents } from './spend-cap'
 
 describe('parseCapCents', () => {
   it('reads dollars as whole cents', () => {
@@ -33,5 +33,16 @@ describe('isCapCents', () => {
     for (const cap of [null, undefined, -1, 1.5, '500', Number.NaN, 2147483648]) {
       expect(isCapCents(cap)).toBe(false)
     }
+  })
+})
+
+describe('formatResetTime', () => {
+  it("gives the reset instant as a clock time in the spend window's own timezone", () => {
+    expect(
+      formatResetTime({
+        resets_at: '2026-01-10T05:00:00Z',
+        spend_window_timezone: 'America/New_York',
+      }),
+    ).toBe('12:00 AM EST')
   })
 })
