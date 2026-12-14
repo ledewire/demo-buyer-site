@@ -99,8 +99,12 @@ async function setDates(from: string, to: string) {
   }
 }
 
-/** The URLs the browser requested, in order. */
-const requested = () => vi.mocked(global.fetch).mock.calls.map(([url]) => url)
+/** The URLs the browser requested, in order, leaving out price estimates. */
+const requested = () =>
+  vi
+    .mocked(global.fetch)
+    .mock.calls.map(([url]) => url)
+    .filter((url) => url !== '/api/estimates')
 
 const stored = () => JSON.parse(sessionStorage.getItem('lw_export_selection') ?? '[]')
 
@@ -369,7 +373,10 @@ describe('WorksBrowser', () => {
         const late = mockFetchLater(page([work('late')]))
         await quoteAll()
         await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
-        expect(vi.mocked(global.fetch).mock.calls[1][1]!.signal!.aborted).toBe(true)
+        const quoteRead = vi
+          .mocked(global.fetch)
+          .mock.calls.find(([url]) => url === `${OPENING}&cursor=c2`)!
+        expect(quoteRead[1]!.signal!.aborted).toBe(true)
 
         mockFetchOnce(200, page([work('more')]))
         await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
@@ -402,6 +409,171 @@ describe('WorksBrowser', () => {
         await settle()
         expect(requested()).not.toContain(`${OPENING}&cursor=c3`)
       })
+    })
+  })
+
+  describe('estimating the price', () => {
+    const work = (path: string) => ({ url: `https://a.example/${path}`, last_mod: null })
+    const many = (n: number, prefix = 'many') =>
+      Array.from({ length: n }, (_, i) => work(`${prefix}/${i}`))
+    const priced = { average_price_micros: 52_000, priced_count: 50, unpriced_count: 0 }
+
+    /** The URLs each `POST /api/estimates` priced. */
+    const estimated = () =>
+      vi
+        .mocked(global.fetch)
+        .mock.calls.filter(([url]) => url === '/api/estimates')
+        .map(([, init]) => JSON.parse(init?.body as string).urls)
+
+    it('prices a sample once the first screen is in, and gives the average while the count grows', async () => {
+      await renderBrowser({ first: page(many(20), { next_cursor: 'c2' }), rest: [priced] })
+      expect(await screen.findByText('about $0.05 per article (estimate)')).toBeInTheDocument()
+      expect(screen.getByText('20+ articles so far')).toBeInTheDocument()
+      expect(estimated()).toEqual([many(20).map((w) => w.url)])
+      expect(requested()).not.toContain('/api/exports')
+    })
+
+    it('waits for the first screen to fill, then samples everything on it', async () => {
+      await renderBrowser({
+        first: page([work('1')], { next_cursor: 'c2' }),
+        rest: [page([work('2')]), priced],
+      })
+      await screen.findByText(/per article/)
+      expect(vi.mocked(global.fetch).mock.calls.map(([url]) => url)).toEqual([
+        OPENING,
+        `${OPENING}&cursor=c2`,
+        '/api/estimates',
+      ])
+      expect(estimated()).toEqual([['https://a.example/1', 'https://a.example/2']])
+    })
+
+    it('adds the rough total once the count is final', async () => {
+      await renderBrowser({ first: page(many(1000)), rest: [priced] })
+      expect(
+        await screen.findByText('about $0.05 per article · about $52.00 in all (estimate)'),
+      ).toBeInTheDocument()
+      expect(estimated()[0]).toHaveLength(50)
+    })
+
+    it('says some articles may not be available when part of the sample has no price', async () => {
+      await renderBrowser({
+        first: page(many(10)),
+        rest: [{ average_price_micros: 50_000, priced_count: 8, unpriced_count: 2 }],
+      })
+      expect(
+        await screen.findByText('about $0.05 per article · about $0.40 in all (estimate)'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Some articles may not be available to buy.')).toBeInTheDocument()
+    })
+
+    it('says "Price unavailable" when nothing in the sample has a price, never $0.00', async () => {
+      await renderBrowser({
+        first: page(many(10)),
+        rest: [{ average_price_micros: null, priced_count: 0, unpriced_count: 10 }],
+      })
+      expect(await screen.findByText('Price unavailable')).toBeInTheDocument()
+      expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument()
+    })
+
+    it('says "Price unavailable" when the estimate fails, and a quote still works', async () => {
+      mockFetchOnce(200, page(many(2)))
+      mockFetchOnce(503, { error: 'try again', type: 'estimate_unavailable' })
+      mount()
+      expect(await screen.findByText('Price unavailable')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      mockFetchOnce(200, { count: 0 })
+      mockFetchOnce(201, { id: 'acq-1' })
+      await userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/exports/acq-1'))
+    })
+
+    it('prices nothing where articles cannot be licensed in bulk', async () => {
+      await renderBrowser({ first: page(many(10)), bulkLicensable: false })
+      await settle()
+      expect(screen.getByText('10 articles')).toBeInTheDocument()
+      expect(estimated()).toEqual([])
+      expect(screen.queryByText(/per article|Price unavailable/)).not.toBeInTheDocument()
+    })
+
+    it('prices nothing when no article matches', async () => {
+      await renderBrowser({ first: page([]) })
+      await settle()
+      expect(estimated()).toEqual([])
+    })
+
+    it('replaces the estimate for new results, and never shows an old one beside them', async () => {
+      await renderBrowser({ first: page(many(10, 'old')), rest: [priced] })
+      await screen.findByText(/per article/)
+
+      mockFetchOnce(200, page(many(5, 'new')))
+      const late = mockFetchLater({ ...priced, average_price_micros: 2_000_000 })
+      await userEvent.click(screen.getByRole('button', { name: 'Find articles' }))
+      await screen.findByText('5 articles')
+      expect(screen.queryByText(/per article/)).not.toBeInTheDocument()
+      expect(estimated().at(-1)).toEqual(many(5, 'new').map((w) => w.url))
+
+      late()
+      expect(
+        await screen.findByText('about $2.00 per article · about $10.00 in all (estimate)'),
+      ).toBeInTheDocument()
+    })
+
+    it('re-estimates once typing in "Filter by URL" pauses, from the matching articles only', async () => {
+      await renderBrowser({
+        first: page([...many(5, 'sports'), ...many(5, 'news')]),
+        rest: [priced, { ...priced, average_price_micros: 1_000_000 }],
+      })
+      await screen.findByText(/per article/)
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'sports')
+      expect(
+        await screen.findByText('about $1.00 per article · about $5.00 in all (estimate)'),
+      ).toBeInTheDocument()
+      expect(estimated()).toHaveLength(2)
+      expect(estimated()[1]).toEqual(many(5, 'sports').map((w) => w.url))
+      expect(requested()).not.toContain('/api/exports')
+    })
+
+    it('shows no price beside the count while typing in "Filter by URL" pauses', async () => {
+      await renderBrowser({ first: page(many(10)), rest: [priced] })
+      await screen.findByText(/per article/)
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'many/1')
+      expect(screen.getByText('1 article')).toBeInTheDocument()
+      expect(screen.queryByText(/per article/)).not.toBeInTheDocument()
+    })
+
+    it('leaves the total out while a capped count, narrowed, reads "so far"', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await renderBrowser({ first: page(many(20, 'a'), { next_cursor: 'c2' }), rest: [priced] })
+      await screen.findByText(/per article/)
+      mockFetchOnce(200, page(many(10_000, 'b'), { next_cursor: 'c3' }))
+      mockFetchOnce(200, { count: 0 })
+      await userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
+      await screen.findByText('10,000+ articles')
+      expect(screen.getByText(/in all/)).toBeInTheDocument()
+
+      mockFetchOnce(200, priced)
+      await waitFor(() => expect(screen.getByLabelText('Filter by URL')).toBeEnabled())
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'a/')
+      expect(await screen.findByText('about $0.05 per article (estimate)')).toBeInTheDocument()
+      expect(screen.getByText('20+ articles so far')).toBeInTheDocument()
+    })
+
+    it('never prices the same results twice', async () => {
+      await renderBrowser({
+        first: page([...many(20, 'sports'), work('news/1')], { next_cursor: 'c2' }),
+        rest: [priced, priced],
+      })
+      await screen.findByText(/per article/)
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'sports')
+      await waitFor(() => expect(estimated()).toHaveLength(2))
+      await userEvent.clear(screen.getByLabelText('Filter by URL'))
+
+      mockFetchOnce(200, page([work('more')]))
+      await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('https://a.example/more')
+      await act(() => new Promise((r) => setTimeout(r, 600)))
+      expect(estimated()).toHaveLength(2)
     })
   })
 
