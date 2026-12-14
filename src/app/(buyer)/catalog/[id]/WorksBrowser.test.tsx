@@ -63,7 +63,9 @@ const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
 
 /**
  * Renders the browser and waits for the first page it loads on open, which answers `first`. The
- * pages after it, which it reads to fill a short first screen, answer `rest`.
+ * pages after it, which it reads to fill a short first screen, answer `rest`. When the first page
+ * fills the screen, its price estimate has been sent by the time this returns; one that waits for
+ * a short screen to fill is sent later.
  */
 async function renderBrowser({
   first = page([]),
@@ -74,9 +76,9 @@ async function renderBrowser({
   for (const body of rest) mockFetchOnce(200, body)
   mount({ bulkLicensable })
   await waitFor(() => expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled())
-  // Runs the effects of that last render, so a price estimate it starts has already taken its
-  // answer from the queue before the test adds the next one.
-  await act(async () => {})
+  // React runs that render's effects on a later task. Waiting one out means a price estimate it
+  // starts has taken its answer from the queue before the test adds the next one.
+  await settle()
 }
 
 /** Works enough to fill the first screen, so no page after the first is read to fill it. */
