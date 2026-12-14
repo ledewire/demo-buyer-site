@@ -230,6 +230,7 @@ describe('CompanyWalletPage', () => {
     await expect(CompanyWalletPage()).rejects.toThrow('NEXT_REDIRECT')
     expect(redirect).toHaveBeenCalledWith('/login')
   })
+
   describe('spending summary', () => {
     it("shows the admin's own daily limit, linked to their member page", async () => {
       await renderPage()
