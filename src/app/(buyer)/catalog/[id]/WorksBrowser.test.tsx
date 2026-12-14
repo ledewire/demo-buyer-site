@@ -74,6 +74,9 @@ async function renderBrowser({
   for (const body of rest) mockFetchOnce(200, body)
   mount({ bulkLicensable })
   await waitFor(() => expect(screen.getByRole('button', { name: 'Find articles' })).toBeEnabled())
+  // Runs the effects of that last render, so a price estimate it starts has already taken its
+  // answer from the queue before the test adds the next one.
+  await act(async () => {})
 }
 
 /** Works enough to fill the first screen, so no page after the first is read to fill it. */
