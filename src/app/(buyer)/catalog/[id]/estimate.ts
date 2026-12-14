@@ -1,12 +1,9 @@
+import type { AcquisitionEstimateResponse } from '@ledewire/node'
 import { MAX_ESTIMATE_URLS, MAX_EXPORT_URLS } from '@/lib/export-urls'
+import { formatMicrosAsDollars } from '@/lib/format'
 
 /** The average price of a sample of articles, as `POST /api/estimates` answers it. */
-export interface PriceEstimate {
-  /** In micros (1,000,000 to the dollar); null, never 0, when nothing in the sample has a price. */
-  average_price_micros: number | null
-  priced_count: number
-  unpriced_count: number
-}
+export type PriceEstimate = AcquisitionEstimateResponse
 
 /** What the overview says about price: the figures, and a warning when some can't be bought. */
 export interface PriceLabel {
@@ -32,25 +29,22 @@ export function roughTotalMicros(estimate: PriceEstimate, count: number): number
   return (average_price_micros * Math.min(count, MAX_EXPORT_URLS) * priced_count) / sampled
 }
 
-/** A micro-dollar amount in dollars and cents, e.g. 271128000 → "$271.13". */
-function dollars(micros: number): string {
-  return (micros / 1_000_000).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
-}
-
 /**
  * The overview's price for `count` matching articles, from `estimate` (null when it failed). The
- * total shows only when the count is `final`, since a count still growing would understate it.
+ * total shows only when the count is `complete`, since a count that may grow would understate it.
  */
 export function priceLabel(
   estimate: PriceEstimate | null,
   count: number,
-  final: boolean,
+  complete: boolean,
 ): PriceLabel {
   if (!estimate || estimate.average_price_micros === null) {
     return { price: 'Price unavailable', warning: null }
   }
-  const average = `about ${dollars(estimate.average_price_micros)} per article`
-  const total = final ? ` · about ${dollars(roughTotalMicros(estimate, count))} in all` : ''
+  const average = `about ${formatMicrosAsDollars(estimate.average_price_micros)} per article`
+  const total = complete
+    ? ` · about ${formatMicrosAsDollars(roughTotalMicros(estimate, count))} in all`
+    : ''
   return {
     price: `${average}${total} (estimate)`,
     warning: estimate.unpriced_count > 0 ? 'Some articles may not be available to buy.' : null,

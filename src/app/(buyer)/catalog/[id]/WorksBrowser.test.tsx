@@ -534,6 +534,31 @@ describe('WorksBrowser', () => {
       expect(requested()).not.toContain('/api/exports')
     })
 
+    it('shows no price beside the count while typing in "Filter by URL" pauses', async () => {
+      await renderBrowser({ first: page(many(10)), rest: [priced] })
+      await screen.findByText(/per article/)
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'many/1')
+      expect(screen.getByText('1 article')).toBeInTheDocument()
+      expect(screen.queryByText(/per article/)).not.toBeInTheDocument()
+    })
+
+    it('leaves the total out while a capped count, narrowed, reads "so far"', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await renderBrowser({ first: page(many(20, 'a'), { next_cursor: 'c2' }), rest: [priced] })
+      await screen.findByText(/per article/)
+      mockFetchOnce(200, page(many(10_000, 'b'), { next_cursor: 'c3' }))
+      mockFetchOnce(200, { count: 0 })
+      await userEvent.click(screen.getByRole('button', { name: 'Request quote' }))
+      await screen.findByText('10,000+ articles')
+      expect(screen.getByText(/in all/)).toBeInTheDocument()
+
+      mockFetchOnce(200, priced)
+      await waitFor(() => expect(screen.getByLabelText('Filter by URL')).toBeEnabled())
+      await userEvent.type(screen.getByLabelText('Filter by URL'), 'a/')
+      expect(await screen.findByText('about $0.05 per article (estimate)')).toBeInTheDocument()
+      expect(screen.getByText('20+ articles so far')).toBeInTheDocument()
+    })
+
     it('never prices the same results twice', async () => {
       await renderBrowser({
         first: page([...many(20, 'sports'), work('news/1')], { next_cursor: 'c2' }),

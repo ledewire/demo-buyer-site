@@ -10,7 +10,7 @@ import TopicPills from '@/components/TopicPills'
 import { priceLabel } from './estimate'
 import { useEstimate } from './use-estimate'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
-import { countLabel, isFinal, matchingCount, useResultPages } from './use-result-pages'
+import { countLabel, isComplete, isFinal, useResultPages } from './use-result-pages'
 import {
   FIRST_SCREEN_PAGES,
   FIRST_SCREEN_WORKS,
@@ -208,22 +208,25 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
     return (works ?? []).filter((w) => urlMatches(w.url, filter))
   }, [works, filter])
 
-  // How many articles read so far match "Filter by URL"; typing in it asks for nothing new.
-  const matched = useMemo(
-    () => (reader.pages ? matchingCount(reader.pages.urls, filter) : 0),
+  // The articles read so far that match "Filter by URL"; typing in it asks for nothing new.
+  const matchingUrls = useMemo(
+    () => (reader.pages?.urls ?? []).filter((url) => urlMatches(url, filter)),
     [reader.pages, filter],
   )
+  const matched = matchingUrls.length
   const countText = reader.status && countLabel(matched, reader.status)
 
   // Priced from a sample once the first screen is in, never beside another result set's count.
   const estimate = useEstimate({
     resultsId: bulkLicensable ? reader.id : null,
     urlFilter: filter,
-    matchingUrls: (reader.pages?.urls ?? []).filter((url) => urlMatches(url, filter)),
+    matchingUrls,
     ready: !filling && matched > 0,
   })
   const price =
-    estimate === undefined ? null : priceLabel(estimate, matched, isFinal(reader.status))
+    estimate === undefined || !reader.status
+      ? null
+      : priceLabel(estimate, matched, isComplete(matched, reader.status))
 
   // Screen readers hear the count once per result set, when it is final; not on every page read,
   // nor on every key typed in "Filter by URL" after.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { countLabel } from './use-result-pages'
+import { countLabel, isComplete } from './use-result-pages'
 
 describe('countLabel', () => {
   it('says there may be more while pages are left unread', () => {
@@ -28,5 +28,15 @@ describe('countLabel', () => {
 
   it('keeps "so far" when reading failed', () => {
     expect(countLabel(3000, { name: 'failed' })).toBe('3,000+ articles so far')
+  })
+})
+
+describe('isComplete', () => {
+  it('is true only where the count reads without "so far"', () => {
+    expect(isComplete(5214, { name: 'done' })).toBe(true)
+    expect(isComplete(10_400, { name: 'capped' })).toBe(true)
+    expect(isComplete(2500, { name: 'capped' })).toBe(false)
+    expect(isComplete(240, { name: 'partial' })).toBe(false)
+    expect(isComplete(240, { name: 'reading' })).toBe(false)
   })
 })

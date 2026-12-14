@@ -33,19 +33,19 @@ export function isFinal(status: ReadStatus | null): boolean {
   return status?.name === 'done' || status?.name === 'capped'
 }
 
+/**
+ * Whether `count` matching articles is all there is to know: every page is read, or more match
+ * than an export can hold. A capped count that "Filter by URL" narrows below that may be short.
+ */
+export function isComplete(count: number, status: ReadStatus): boolean {
+  return status.name === 'done' || (status.name === 'capped' && count > MAX_EXPORT_URLS)
+}
+
 /** The overview line for `count` matching articles, read as far as `status` says. */
 export function countLabel(count: number, status: ReadStatus): string {
-  const articles = (n: number) => `${formatCount(n)} ${n === 1 ? 'article' : 'articles'}`
-  switch (status.name) {
-    case 'done':
-      return articles(count)
-    case 'capped':
-      // Past what an export holds; fewer, after "Filter by URL" narrows them, may be short of all.
-      if (count > MAX_EXPORT_URLS) return `${formatCount(MAX_EXPORT_URLS)}+ articles`
-      return `${formatCount(count)}+ articles so far`
-    default:
-      return `${formatCount(count)}+ articles so far`
-  }
+  if (!isComplete(count, status)) return `${formatCount(count)}+ articles so far`
+  if (status.name === 'capped') return `${formatCount(MAX_EXPORT_URLS)}+ articles`
+  return `${formatCount(count)} ${count === 1 ? 'article' : 'articles'}`
 }
 
 /** How many of `urls` contain the "Filter by URL" text. */

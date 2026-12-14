@@ -7,7 +7,7 @@ import { sampleUrls, type PriceEstimate } from './estimate'
 const TYPING_PAUSE_MS = 400
 
 /** `value`, once it has stayed the same for `ms`. */
-export function useSettled<T>(value: T, ms: number): T {
+function useSettled<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value)
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), ms)
@@ -34,8 +34,9 @@ async function requestEstimate(urls: string[], signal: AbortSignal): Promise<Pri
 /**
  * The estimated price of the articles in result set `resultsId` that match `urlFilter`, priced
  * from a sample of `matchingUrls` once `ready` says the first screen is in. Each result set and
- * filter text is priced once: undefined while it is being priced, null when that failed. Nothing
- * is priced while `ready` is false or nothing matches.
+ * filter text is priced once: undefined while it is being priced, or while typing in the filter
+ * hasn't paused, so a price never sits beside a count it wasn't priced for; null when pricing
+ * failed. Nothing is priced while `ready` is false or nothing matches.
  */
 export function useEstimate({
   resultsId,
@@ -67,5 +68,6 @@ export function useEstimate({
     return () => controller.abort()
   }, [key, estimates])
 
-  return key === null ? undefined : estimates.get(key)
+  if (key === null || settledFilter !== urlFilter) return undefined
+  return estimates.get(key)
 }

@@ -12,7 +12,11 @@ export async function POST(request: NextRequest) {
   const authResult = await requireAuthForRoute()
   if (authResult instanceof NextResponse) return authResult
 
-  const body = await readExportUrls(request, MAX_ESTIMATE_URLS)
+  const body = await readExportUrls(
+    request,
+    MAX_ESTIMATE_URLS,
+    `An estimate prices at most ${MAX_ESTIMATE_URLS} URLs`,
+  )
   if ('error' in body) return NextResponse.json(body, { status: 400 })
 
   try {
