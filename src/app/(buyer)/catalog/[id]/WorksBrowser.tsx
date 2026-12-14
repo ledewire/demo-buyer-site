@@ -7,6 +7,8 @@ import { useExportSelection } from '@/lib/export-selection'
 import { formatCount, formatDate } from '@/lib/format'
 import { PAGE_KIND_LABELS } from '@/lib/work-labels'
 import TopicPills from '@/components/TopicPills'
+import { priceLabel } from './estimate'
+import { useEstimate } from './use-estimate'
 import { useQuoteAll, type QuoteAllStep } from './use-quote-all'
 import { countLabel, isFinal, matchingCount, useResultPages } from './use-result-pages'
 import {
@@ -213,6 +215,16 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
   )
   const countText = reader.status && countLabel(matched, reader.status)
 
+  // Priced from a sample once the first screen is in, never beside another result set's count.
+  const estimate = useEstimate({
+    resultsId: bulkLicensable ? reader.id : null,
+    urlFilter: filter,
+    matchingUrls: (reader.pages?.urls ?? []).filter((url) => urlMatches(url, filter)),
+    ready: !filling && matched > 0,
+  })
+  const price =
+    estimate === undefined ? null : priceLabel(estimate, matched, isFinal(reader.status))
+
   // Screen readers hear the count once per result set, when it is final; not on every page read,
   // nor on every key typed in "Filter by URL" after.
   const finalId = isFinal(reader.status) ? reader.id : null
@@ -322,7 +334,20 @@ export default function WorksBrowser({ publicationId, publicationName, bulkLicen
 
       {works && (
         <>
-          {countText && <p className="text-sm font-medium text-gray-700">{countText}</p>}
+          {countText && (
+            <div className="text-sm text-gray-700">
+              <p>
+                <span className="font-medium">{countText}</span>
+                {price && (
+                  <>
+                    {' · '}
+                    <span>{price.price}</span>
+                  </>
+                )}
+              </p>
+              {price?.warning && <p className="text-amber-800">{price.warning}</p>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <input
               type="search"
