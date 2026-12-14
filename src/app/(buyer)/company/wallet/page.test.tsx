@@ -12,11 +12,11 @@ vi.mock('@/lib/ledewire', () => import('@/__mocks__/ledewire-client'))
 
 import CompanyWalletPage from './page'
 import { AuthError, LedewireError } from '@ledewire/node'
-import type { CompanyMembership, CompanyWallet } from '@ledewire/node'
+import type { CompanyMembership, CompanyWallet, UserSpendCap } from '@ledewire/node'
 import { redirect } from 'next/navigation'
 import { requireAuth } from '@/lib/auth'
 import { getCompanyMembership } from '@/lib/company'
-import { mockCompany } from '@/__mocks__/ledewire-client'
+import { mockCompany, mockUserSpendCap } from '@/__mocks__/ledewire-client'
 
 const adminMembership: CompanyMembership = {
   id: 'mem-1',
@@ -34,6 +34,42 @@ const companyWallet: CompanyWallet = {
   company_name: 'Acme',
 }
 
+const spendCap: UserSpendCap = {
+  cap_cents: 5000,
+  spend_window_timezone: 'America/New_York',
+  spent_cents: 1250,
+  remaining_cents: 3750,
+  resets_at: '2026-01-10T05:00:00Z',
+  bulk_exempt: false,
+  company_name: 'Acme',
+}
+
+function spendRow(id: string, spendCents: number) {
+  return {
+    member: { id, user_id: `u-${id}`, name: id, kind: 'human', left_at: null },
+    spend_cents: spendCents,
+  }
+}
+
+function purchasePage(total: number) {
+  return {
+    data: [],
+    pagination: {
+      current_page: 1,
+      per_page: 1,
+      total,
+      total_pages: total,
+      next_page: null,
+      prev_page: null,
+    },
+  }
+}
+
+/** The figure labelled `label` in the spending summary. */
+function figure(label: string) {
+  return screen.getByRole('group', { name: label })
+}
+
 async function renderPage() {
   return render(await CompanyWalletPage())
 }
@@ -44,7 +80,18 @@ describe('CompanyWalletPage', () => {
     vi.mocked(getCompanyMembership).mockResolvedValue(adminMembership)
     mockCompany.wallet.listPendingTopUps.mockResolvedValue({ data: [] } as never)
     mockCompany.wallet.get.mockResolvedValue(companyWallet)
+    mockUserSpendCap.get.mockResolvedValue(spendCap)
+    mockCompany.spend.list.mockResolvedValue({
+      data: [spendRow('mem-1', 4500), spendRow('mem-2', 1500)],
+    } as never)
+    mockCompany.purchases.list.mockResolvedValue(purchasePage(41) as never)
   })
+
+  function expectNoSummaryReads() {
+    expect(mockUserSpendCap.get).not.toHaveBeenCalled()
+    expect(mockCompany.spend.list).not.toHaveBeenCalled()
+    expect(mockCompany.purchases.list).not.toHaveBeenCalled()
+  }
 
   it('points a buyer in no Company to joining one', async () => {
     vi.mocked(getCompanyMembership).mockResolvedValue(null)
@@ -54,6 +101,7 @@ describe('CompanyWalletPage', () => {
     expect(mockCompany.wallet.listPendingTopUps).not.toHaveBeenCalled()
     expect(mockCompany.wallet.get).not.toHaveBeenCalled()
     expect(screen.queryByRole('region', { name: 'Company balance' })).not.toBeInTheDocument()
+    expectNoSummaryReads()
   })
 
   it('tells a non-admin member that only admins can manage the Company wallet', async () => {
@@ -67,6 +115,7 @@ describe('CompanyWalletPage', () => {
     expect(mockCompany.wallet.listPendingTopUps).not.toHaveBeenCalled()
     expect(mockCompany.wallet.get).not.toHaveBeenCalled()
     expect(screen.queryByRole('region', { name: 'Company balance' })).not.toBeInTheDocument()
+    expectNoSummaryReads()
   })
 
   it('requires a signed-in buyer', async () => {
@@ -172,11 +221,114 @@ describe('CompanyWalletPage', () => {
     expect(screen.queryByRole('region', { name: 'Company balance' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add funds' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Pending top-ups' })).toBeInTheDocument()
+    expect(within(figure('Your daily limit')).getByText('$50.00')).toBeInTheDocument()
+    expect(within(figure('Purchased, last 30 days')).getByText('$60.00')).toBeInTheDocument()
   })
 
   it('still redirects to login when the balance read finds the session expired', async () => {
     mockCompany.wallet.get.mockRejectedValue(new AuthError('expired'))
     await expect(CompanyWalletPage()).rejects.toThrow('NEXT_REDIRECT')
     expect(redirect).toHaveBeenCalledWith('/login')
+  })
+
+  describe('spending summary', () => {
+    it("shows the admin's own daily limit, linked to their member page", async () => {
+      await renderPage()
+      const limit = figure('Your daily limit')
+      expect(within(limit).getByText('$50.00')).toBeInTheDocument()
+      expect(within(limit).getByRole('link', { name: 'Change your limit' })).toHaveAttribute(
+        'href',
+        '/company/members/mem-1',
+      )
+    })
+
+    it('shows a limit-less admin "No daily limit" rather than an amount', async () => {
+      mockUserSpendCap.get.mockResolvedValue({
+        ...spendCap,
+        cap_cents: null,
+        remaining_cents: null,
+      })
+      await renderPage()
+      expect(within(figure('Your daily limit')).getByText('No daily limit')).toBeInTheDocument()
+      expect(within(figure('Remaining today')).getByText('No daily limit')).toBeInTheDocument()
+    })
+
+    it('shows remaining_cents as the API gives it, with the time it resets', async () => {
+      mockUserSpendCap.get.mockResolvedValue({ ...spendCap, remaining_cents: 1234 })
+      await renderPage()
+      const remaining = figure('Remaining today')
+      expect(within(remaining).getByText('$12.34')).toBeInTheDocument()
+      expect(
+        within(remaining).getByText('Resets at 12:00 AM EST (America/New_York)'),
+      ).toBeInTheDocument()
+    })
+
+    it("shows the Company's spend and purchase count over 30 days, linked to Company purchases", async () => {
+      await renderPage()
+      const purchased = figure('Purchased, last 30 days')
+      expect(within(purchased).getByText('$60.00')).toBeInTheDocument()
+      expect(within(purchased).getByText('41 purchases')).toBeInTheDocument()
+      expect(
+        within(purchased).getByRole('link', { name: 'See Company purchases' }),
+      ).toHaveAttribute('href', '/company/purchases')
+    })
+
+    it('reads the spend cap once, and only the 30-day totals, in its timezone', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      // 02:00 UTC on 10 March is still 9 March in New York.
+      vi.setSystemTime(new Date('2026-03-10T02:00:00Z'))
+      try {
+        await renderPage()
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(mockUserSpendCap.get).toHaveBeenCalledTimes(1)
+      expect(mockCompany.spend.list).toHaveBeenCalledTimes(1)
+      expect(mockCompany.spend.list).toHaveBeenCalledWith({ from: '2026-02-08', to: '2026-03-09' })
+      expect(mockCompany.purchases.list).toHaveBeenCalledTimes(1)
+      expect(mockCompany.purchases.list).toHaveBeenCalledWith({
+        from: '2026-02-08',
+        to: '2026-03-09',
+        per_page: 1,
+      })
+    })
+
+    it('says the limits and purchases are unavailable when the spend cap cannot be read', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockUserSpendCap.get.mockRejectedValue(new LedewireError('service unavailable', 503))
+      await renderPage()
+      for (const label of ['Your daily limit', 'Remaining today', 'Purchased, last 30 days']) {
+        expect(within(figure(label)).getByText('Unavailable')).toBeInTheDocument()
+      }
+      expect(mockCompany.spend.list).not.toHaveBeenCalled()
+      expect(
+        within(screen.getByRole('region', { name: 'Company balance' })).getByText('$1234.56'),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Add funds' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Pending top-ups' })).toBeInTheDocument()
+    })
+
+    it('says only the purchases are unavailable when the 30-day totals cannot be read', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockCompany.purchases.list.mockRejectedValue(new LedewireError('service unavailable', 503))
+      await renderPage()
+      expect(within(figure('Purchased, last 30 days')).getByText('Unavailable')).toBeInTheDocument()
+      expect(within(figure('Your daily limit')).getByText('$50.00')).toBeInTheDocument()
+      expect(within(figure('Remaining today')).getByText('$37.50')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: 'Company balance' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Add funds' })).toBeInTheDocument()
+    })
+
+    it('still redirects to login when the spend cap read finds the session expired', async () => {
+      mockUserSpendCap.get.mockRejectedValue(new AuthError('expired'))
+      await expect(CompanyWalletPage()).rejects.toThrow('NEXT_REDIRECT')
+      expect(redirect).toHaveBeenCalledWith('/login')
+    })
+
+    it('still redirects to login when the 30-day totals read finds the session expired', async () => {
+      mockCompany.spend.list.mockRejectedValue(new AuthError('expired'))
+      await expect(CompanyWalletPage()).rejects.toThrow('NEXT_REDIRECT')
+      expect(redirect).toHaveBeenCalledWith('/login')
+    })
   })
 })

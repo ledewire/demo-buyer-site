@@ -5,6 +5,7 @@ vi.mock('@/lib/ledewire', () => import('@/__mocks__/ledewire-client'))
 import {
   activityWindows,
   getCompanyActivity,
+  getCompanyLast30Totals,
   getCompanyTotals,
   getMemberSpend,
 } from './company-activity'
@@ -149,6 +150,36 @@ describe('getCompanyTotals', () => {
       to: '2026-03-09',
       per_page: 1,
     })
+  })
+})
+
+describe('getCompanyLast30Totals', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCompany.spend.list.mockResolvedValue({
+      data: [spendRow('mem-a', 4500), spendRow('mem-b', 1500)],
+    } as never)
+    mockCompany.purchases.list.mockResolvedValue(purchasePage(41) as never)
+  })
+
+  it("sums the Company's spend and counts its purchases over the last 30 days in the given timezone", async () => {
+    expect(await getCompanyLast30Totals('America/New_York', NOW)).toEqual({
+      spendCents: 6000,
+      purchaseCount: 41,
+    })
+    expect(mockCompany.spend.list).toHaveBeenCalledWith({ from: '2026-02-08', to: '2026-03-09' })
+    expect(mockCompany.purchases.list).toHaveBeenCalledWith({
+      from: '2026-02-08',
+      to: '2026-03-09',
+      per_page: 1,
+    })
+  })
+
+  it('reads only the 30-day window, and not the spend cap', async () => {
+    await getCompanyLast30Totals('America/New_York', NOW)
+    expect(mockCompany.spend.list).toHaveBeenCalledTimes(1)
+    expect(mockCompany.purchases.list).toHaveBeenCalledTimes(1)
+    expect(mockUserSpendCap.get).not.toHaveBeenCalled()
   })
 })
 
